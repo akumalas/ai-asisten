@@ -92,6 +92,16 @@ class LearnVoiceRequest(BaseModel):
     source: str
 
 
+class PianoPlayRequest(BaseModel):
+    song: str = ""
+    sheet: str = ""
+    midi_path: str = ""
+    bpm: int = 120
+    speed: float = 1.0
+    countdown: float = 2.5
+    auto_focus: bool = True
+
+
 @app.get("/api/health")
 async def health() -> Dict[str, Any]:
     cfg = load_config()
@@ -427,6 +437,67 @@ async def api_rvc_status() -> Dict[str, Any]:
         return get_rvc_status(str(cfg.get("rvc_model_name", "akeno")))
     except Exception as exc:
         return {"ok": False, "loaded": False, "cuda_available": False, "last_error": str(exc)[:200]}
+
+
+@app.get("/api/piano/songs")
+async def api_piano_songs() -> Dict[str, Any]:
+    from roblox_piano import get_piano_player
+
+    player = get_piano_player()
+    songs = player.list_songs()
+    return {"ok": True, "count": len(songs), "songs": songs}
+
+
+@app.get("/api/piano/status")
+async def api_piano_status() -> Dict[str, Any]:
+    from roblox_piano import get_piano_player
+
+    return {"ok": True, **get_piano_player().status()}
+
+
+@app.post("/api/piano/play")
+async def api_piano_play(req: PianoPlayRequest) -> Dict[str, Any]:
+    cfg = load_config()
+    if not bool(cfg.get("allow_system_control", True)):
+        raise HTTPException(
+            status_code=403,
+            detail="Izin kontrol sistem/piano Roblox sedang dimatikan di Pengaturan → Akses.",
+        )
+    from roblox_piano import get_piano_player
+
+    player = get_piano_player()
+    if req.midi_path.strip():
+        res = player.play_midi(
+            req.midi_path.strip(),
+            speed=req.speed,
+            countdown=req.countdown,
+            auto_focus=req.auto_focus,
+        )
+    elif req.sheet.strip():
+        res = player.play_sheet(
+            req.sheet.strip(),
+            bpm=req.bpm,
+            speed=req.speed,
+            countdown=req.countdown,
+            auto_focus=req.auto_focus,
+        )
+    else:
+        res = player.play_song(
+            req.song.strip() or "fur_elise",
+            speed=req.speed,
+            countdown=req.countdown,
+            auto_focus=req.auto_focus,
+        )
+    if not res.get("ok"):
+        raise HTTPException(status_code=400, detail=res.get("error", "Gagal memutar piano."))
+    return res
+
+
+@app.post("/api/piano/stop")
+async def api_piano_stop() -> Dict[str, Any]:
+    from roblox_piano import get_piano_player
+
+    return get_piano_player().stop()
 
 
 @app.post("/api/tts")

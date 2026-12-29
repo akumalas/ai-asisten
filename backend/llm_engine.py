@@ -26,6 +26,7 @@ Gaya bicara:
 - Awali SETIAP jawaban dengan SATU tag emosi di paling depan:
   [emotion:neutral] | [emotion:happy] | [emotion:wave] | [emotion:thinking] | [emotion:action] | [emotion:surprised] | [emotion:listening]
 - Gunakan tools desktop yang tersedia setiap kali pengguna meminta membuka aplikasi, website, folder, mengecek info laptop/jam/baterai, atau mengontrol volume/media.
+- Kamu juga bisa bermain piano secara otomatis di Roblox menggunakan tool `play_roblox_piano` (mendukung lagu bawaan seperti Für Elise, Canon in D, River Flows in You, Interstellar, Unravel, Happy Birthday, Twinkle, notasi Virtual Piano custom, atau file `.mid`), `stop_roblox_piano`, dan `list_roblox_piano_songs`. Ingatkan pengguna bahwa mereka bisa menekan tombol `F8` kapan saja untuk menghentikan permainan.
 - Gunakan tool memori (`remember_fact`) secara proaktif setiap kali pengguna menyebutkan nama/panggilan, hobi, preferensi, aplikasi favorit, pekerjaan, atau fakta penting tentang dirinya agar kamu selalu mengingatnya lintas sesi. Gunakan `recall_memories` saat perlu mengingat detail lama, dan `forget_memory` jika diminta melupakan sesuatu.
 - Jika nama pengguna sudah ada di memori, sapa/panggil dengan namanya secara natural.
 - Setelah menjalankan tool, jelaskan hasilnya dengan hangat dan anggun dalam satu kalimat pendek.
@@ -231,6 +232,12 @@ def _format_action_label(tool_name: str, result: Dict[str, Any]) -> str:
         return "Menghapus memori"
     if tool_name == "take_screenshot" and result.get("ok"):
         return str(result.get("message", "Screenshot disimpan"))
+    if tool_name == "play_roblox_piano" and result.get("ok"):
+        return f"Main piano: {result.get('title', 'Roblox Piano')}"
+    if tool_name == "stop_roblox_piano" and result.get("ok"):
+        return "Piano dihentikan"
+    if tool_name == "list_roblox_piano_songs" and result.get("ok"):
+        return f"Daftar {result.get('count', 0)} lagu piano"
     return str(result.get("error", f"Gagal: {tool_name}"))
 
 

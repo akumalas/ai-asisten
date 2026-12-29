@@ -339,13 +339,41 @@
                 <input id="cfg-allow-apps" type="checkbox" class="switch" />
               </label>
               <label class="toggle-field">
-                <span>Kontrol volume &amp; media</span>
+                <span>Kontrol sistem (volume, media &amp; piano Roblox)</span>
                 <input id="cfg-allow-sys" type="checkbox" class="switch" />
               </label>
               <label class="toggle-field">
                 <span>Screen-Awareness (lihat layar)</span>
                 <input id="cfg-allow-vision" type="checkbox" class="switch" />
               </label>
+            </div>
+
+            <div class="section-card">
+              <span class="section-label">Roblox Piano Auto-Player</span>
+              <label class="field">
+                <span class="field-label">Pilih Lagu Bawaan</span>
+                <select id="piano-song-select"></select>
+              </label>
+              <label class="field">
+                <div class="field-row">
+                  <span class="field-label">Kecepatan</span>
+                  <span id="piano-speed-label" class="value-chip">1.00x</span>
+                </div>
+                <input id="piano-speed" type="range" min="0.5" max="1.8" step="0.05" value="1.0" />
+              </label>
+              <label class="field">
+                <span class="field-label">Custom Sheet Virtual Piano (Opsional)</span>
+                <textarea id="piano-custom-sheet" class="piano-sheet" rows="2" placeholder="Opsional: paste Virtual Piano sheet, mis. [tuo] f [ryo] d ..."></textarea>
+              </label>
+              <label class="field">
+                <span class="field-label">Path File MIDI .mid (Opsional)</span>
+                <input id="piano-midi-path" class="mono-input" type="text" placeholder="Opsional: C:\...\lagu.mid" />
+              </label>
+              <div class="row-inline">
+                <button id="btn-piano-play" type="button" class="btn-secondary">Mainkan di Roblox</button>
+                <button id="btn-piano-stop" type="button" class="btn-subtle">Stop (F8)</button>
+              </div>
+              <div id="piano-status-text" class="hint mono-input" style="font-size:10.5px;">Siap bermain (tekan F8 kapan saja untuk stop).</div>
             </div>
 
             <div class="row-inline">

@@ -49,6 +49,7 @@ BUILTIN_ALIASES: Dict[str, Dict[str, str]] = {
     "whatsapp": {"display": "WhatsApp", "exec": "whatsapp:", "keywords": "whatsapp wa pesan"},
     "wa": {"display": "WhatsApp", "exec": "whatsapp:", "keywords": "whatsapp wa pesan"},
     "steam": {"display": "Steam", "exec": "steam:", "keywords": "steam game"},
+    "roblox": {"display": "Roblox Player", "exec": "roblox-player:", "keywords": "roblox game piano"},
     "word": {"display": "Microsoft Word", "exec": "winword", "keywords": "word microsoft word dokumen"},
     "excel": {"display": "Microsoft Excel", "exec": "excel", "keywords": "excel microsoft excel spreadsheet"},
     "powerpoint": {"display": "Microsoft PowerPoint", "exec": "powerpnt", "keywords": "powerpoint ppt presentasi"},
@@ -75,6 +76,7 @@ KNOWN_WEBSITES: Dict[str, str] = {
     "docs": "https://docs.google.com",
     "google docs": "https://docs.google.com",
     "maps": "https://maps.google.com",
+    "roblox": "https://www.roblox.com",
 }
 
 STANDARD_FOLDERS: Dict[str, Path] = {
@@ -458,6 +460,33 @@ def execute_tool(name: str, args: Dict[str, Any], cfg: Dict[str, Any]) -> Dict[s
         res = save_screenshot_file()
         _log_action("take_screenshot", {}, res.get("message") or res.get("error", ""), bool(res.get("ok")))
         return res
+    if name == "play_roblox_piano":
+        if not allow_sys:
+            msg = "Izin kontrol sistem/piano Roblox sedang dimatikan di Pengaturan → Akses."
+            _log_action("play_roblox_piano", args, msg, False)
+            return {"ok": False, "error": msg}
+        from roblox_piano import get_piano_player
+
+        song_or_sheet = str(args.get("song_or_sheet", "") or "").strip()
+        mode = str(args.get("mode", "auto") or "auto").strip().lower()
+        try:
+            speed = float(args.get("speed", 1.0) or 1.0)
+        except Exception:
+            speed = 1.0
+        res = get_piano_player().play_auto(song_or_sheet, mode=mode, speed=speed)
+        _log_action("play_roblox_piano", {"song_or_sheet": song_or_sheet[:80], "mode": mode, "speed": speed}, res.get("message") or res.get("error", ""), bool(res.get("ok")))
+        return res
+    if name == "stop_roblox_piano":
+        from roblox_piano import get_piano_player
+
+        res = get_piano_player().stop()
+        _log_action("stop_roblox_piano", {}, res.get("message", ""), True)
+        return res
+    if name == "list_roblox_piano_songs":
+        from roblox_piano import get_piano_player
+
+        songs = get_piano_player().list_songs()
+        return {"ok": True, "count": len(songs), "songs": songs}
     return {"ok": False, "error": f"Tool '{name}' tidak tersedia."}
 
 
@@ -600,6 +629,48 @@ def get_tool_schemas() -> List[Dict[str, Any]]:
                 "parameters": {"type": "object", "properties": {}},
             },
         },
+        {
+            "type": "function",
+            "function": {
+                "name": "play_roblox_piano",
+                "description": "Memainkan lagu secara otomatis di piano virtual Roblox menggunakan keyboard scan-code (DirectInput). Mendukung judul lagu bawaan (fur elise, canon in d, river flows, interstellar, unravel, happy birthday, twinkle), notasi Virtual Piano custom ([chord]), atau path file MIDI (.mid). Tekan F8 untuk berhenti.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "song_or_sheet": {
+                            "type": "string",
+                            "description": "Judul lagu bawaan, notasi Virtual Piano custom, atau path lengkap file .mid.",
+                        },
+                        "mode": {
+                            "type": "string",
+                            "enum": ["auto", "song", "sheet", "midi"],
+                            "description": "Jenis input (default: auto).",
+                        },
+                        "speed": {
+                            "type": "string",
+                            "description": "Kecepatan main sebagai angka desimal, mis. '1.0', '0.85', '1.2' (default: '1.0').",
+                        },
+                    },
+                    "required": ["song_or_sheet"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "stop_roblox_piano",
+                "description": "Menghentikan permainan piano otomatis di Roblox segera.",
+                "parameters": {"type": "object", "properties": {}},
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "list_roblox_piano_songs",
+                "description": "Menampilkan daftar lagu piano bawaan yang bisa dimainkan otomatis di Roblox.",
+                "parameters": {"type": "object", "properties": {}},
+            },
+        },
     ]
 
 
@@ -671,6 +742,41 @@ def try_direct_local_command(text: str, cfg: Dict[str, Any]) -> Optional[Tuple[s
         if res.get("ok"):
             return (f"Baik~ Screenshot sudah Akeno simpan di folder Pictures/Akeno_Screenshots.", "action", [res["message"]])
         return (res.get("error", "Gagal mengambil screenshot."), "surprised", [])
+
+    # ---- Roblox Virtual Piano Auto-Player ----
+    if any(k in low for k in ("berhenti main piano", "stop piano", "hentikan piano", "stop main piano", "matikan piano")):
+        from roblox_piano import get_piano_player
+
+        res = get_piano_player().stop()
+        return ("Baik~ Permainan piano di Roblox sudah Akeno hentikan.", "neutral", [res["message"]])
+
+    if any(k in low for k in ("daftar lagu piano", "list lagu piano", "lagu piano apa saja", "lagu apa saja di piano")):
+        from roblox_piano import get_piano_player
+
+        songs = get_piano_player().list_songs()
+        titles = ", ".join(s["title"] for s in songs)
+        return (f"Akeno bisa memainkan lagu-lagu ini di piano Roblox: {titles}. Tinggal bilang 'mainkan piano <judul>' ya~", "happy", ["Daftar lagu piano"])
+
+    m_piano = re.match(
+        r"^(?:tolong\s+|akeno\s+|coba\s+)*(?:mainkan|main|bermain|play)\s+(?:lagu\s+)?piano(?:\s+(?:di\s+)?roblox)?(?:\s+(?:lagu\s+)?(.+?))?[\.\!\?]*$",
+        raw,
+        flags=re.IGNORECASE,
+    )
+    if m_piano:
+        if not bool(cfg.get("allow_system_control", True)):
+            return ("Izin kontrol sistem/piano Roblox sedang dimatikan di Pengaturan → Akses ya.", "surprised", [])
+        from roblox_piano import get_piano_player
+
+        target_song = (m_piano.group(1) or "fur elise").strip()
+        target_song = re.sub(r"\s+di\s+roblox$", "", target_song, flags=re.IGNORECASE).strip() or "fur elise"
+        res = get_piano_player().play_auto(target_song, mode="auto")
+        if res.get("ok"):
+            return (
+                f"Ara ara~ Siap! Akeno akan memainkan '{res['title']}' di piano Roblox dalam beberapa detik. Tekan F8 kapan saja kalau mau berhenti ya~",
+                "action",
+                [f"Main piano: {res['title']}"],
+            )
+        return (res.get("error", "Lagu piano tidak ditemukan."), "thinking", [])
 
     # ---- Time / Date / System info ----
     if any(k in low for k in ("jam berapa", "pukul berapa", "tanggal berapa", "hari apa", "cek baterai", "info sistem", "baterai laptop")):

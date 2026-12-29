@@ -188,6 +188,10 @@ function createTray() {
         ],
       },
       {
+        label: "Stop Roblox Piano (F8)",
+        click: () => mainWindow?.webContents.send("stop-piano"),
+      },
+      {
         label: "Buka Pengaturan",
         click: () => {
           if (!mainWindow) return;

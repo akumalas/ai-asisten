@@ -714,6 +714,26 @@ select {
   font-family: "Cascadia Code", "Consolas", ui-monospace, monospace;
   font-size: 11.5px;
 }
+.piano-sheet {
+  width: 100%;
+  resize: vertical;
+  min-height: 50px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-input);
+  color: var(--text-primary);
+  font-family: "Cascadia Code", "Consolas", ui-monospace, monospace;
+  font-size: 11px;
+  padding: 6px 9px;
+  outline: none;
+  transition: border-color 0.12s;
+}
+.piano-sheet:focus {
+  border-color: var(--accent);
+}
+.piano-sheet::placeholder {
+  color: var(--text-muted);
+}
 input[type="text"]::placeholder,
 input[type="password"]::placeholder {
   color: var(--text-muted);

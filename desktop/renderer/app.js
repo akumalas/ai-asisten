@@ -396,6 +396,12 @@
         showBubble(`Mode bahasa suara: ${labels[lang] || lang}`, "happy", [], "", 4500);
       } catch (_) {}
     });
+    desktop.onStopPiano?.(async () => {
+      try {
+        await fetch(`${API_BASE}/api/piano/stop`, { method: "POST" });
+        showBubble("Permainan piano Roblox dihentikan.", "neutral", [], "", 3000);
+      } catch (_) {}
+    });
   }
 
   // --- Chat sending ---
@@ -933,6 +939,83 @@
     settingsStatus.textContent = "Riwayat obrolan dihapus.";
   });
 
+  // --- Roblox Piano Auto-Player Panel ---
+  const pianoSongSelect = document.getElementById("piano-song-select");
+  const pianoSpeedInput = document.getElementById("piano-speed");
+  const pianoSpeedLabel = document.getElementById("piano-speed-label");
+  const pianoCustomSheet = document.getElementById("piano-custom-sheet");
+  const pianoMidiPath = document.getElementById("piano-midi-path");
+  const pianoStatusText = document.getElementById("piano-status-text");
+
+  pianoSpeedInput?.addEventListener("input", () => {
+    pianoSpeedLabel.textContent = `${parseFloat(pianoSpeedInput.value).toFixed(2)}x`;
+  });
+
+  async function loadPianoPanel() {
+    try {
+      const [sr, st] = await Promise.all([
+        fetch(`${API_BASE}/api/piano/songs`),
+        fetch(`${API_BASE}/api/piano/status`),
+      ]);
+      const sd = await sr.json();
+      const std = await st.json();
+      if (pianoSongSelect && Array.isArray(sd.songs)) {
+        const prev = pianoSongSelect.value;
+        pianoSongSelect.innerHTML = "";
+        sd.songs.forEach((s) => {
+          const opt = document.createElement("option");
+          opt.value = s.id;
+          opt.textContent = `${s.title} (~${s.duration_sec}s)`;
+          pianoSongSelect.appendChild(opt);
+        });
+        if (prev && sd.songs.some((s) => s.id === prev)) pianoSongSelect.value = prev;
+      }
+      if (pianoStatusText && std.message) {
+        const tag = std.roblox_detected ? "[Roblox terdeteksi] " : "";
+        pianoStatusText.textContent = `${tag}${std.message}`;
+      }
+    } catch (_) {
+      if (pianoStatusText) pianoStatusText.textContent = "Status piano belum tersedia.";
+    }
+  }
+
+  document.getElementById("btn-piano-play")?.addEventListener("click", async () => {
+    const song = pianoSongSelect?.value || "fur_elise";
+    const sheet = pianoCustomSheet?.value.trim() || "";
+    const midi_path = pianoMidiPath?.value.trim() || "";
+    const speed = parseFloat(pianoSpeedInput?.value || "1.0") || 1.0;
+    try {
+      if (pianoStatusText) pianoStatusText.textContent = "Menyiapkan piano Roblox...";
+      const r = await fetch(`${API_BASE}/api/piano/play`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ song, sheet, midi_path, speed, countdown: 2.5, auto_focus: true }),
+      });
+      const d = await r.json();
+      if (!r.ok || !d.ok) {
+        if (pianoStatusText) pianoStatusText.textContent = d.detail || d.error || "Gagal memutar piano.";
+        return;
+      }
+      if (pianoStatusText) pianoStatusText.textContent = d.message || "Memainkan piano...";
+      settingsStatus.textContent = `Piano dimulai: ${d.title}`;
+      engine?.setEmotion("happy", 3500);
+      showBubble(d.message, "action", [`Main piano: ${d.title}`], "", 6000);
+    } catch (_) {
+      if (pianoStatusText) pianoStatusText.textContent = "Gagal menghubungi server backend.";
+    }
+  });
+
+  document.getElementById("btn-piano-stop")?.addEventListener("click", async () => {
+    try {
+      const r = await fetch(`${API_BASE}/api/piano/stop`, { method: "POST" });
+      const d = await r.json();
+      if (pianoStatusText) pianoStatusText.textContent = d.message || "Dihentikan.";
+      settingsStatus.textContent = "Piano dihentikan.";
+    } catch (_) {
+      if (pianoStatusText) pianoStatusText.textContent = "Gagal menghentikan piano.";
+    }
+  });
+
   async function openSettings() {
     posePopover.classList.add("hidden");
     poseBtn.classList.remove("active");
@@ -994,6 +1077,7 @@
       loadMemories();
       loadVoiceProfile();
       loadRvcStatus();
+      loadPianoPanel();
     } catch (_) {
       settingsStatus.textContent = "Gagal memuat konfigurasi.";
     }
