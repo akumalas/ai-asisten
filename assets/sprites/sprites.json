@@ -1,0 +1,77 @@
+{
+  "character": "Akeno",
+  "canvas_size": 768,
+  "default_pose": "idle_closed",
+  "poses": [
+    {
+      "id": "idle_closed",
+      "file": "/sprites/idle_closed.png",
+      "label": "Idle (Netral)",
+      "emotion": "neutral",
+      "category": "base"
+    },
+    {
+      "id": "idle_blink",
+      "file": "/sprites/idle_blink.png",
+      "label": "Berkedip",
+      "emotion": "neutral",
+      "category": "base"
+    },
+    {
+      "id": "talk_half",
+      "file": "/sprites/talk_half.png",
+      "label": "Bicara (Setengah)",
+      "emotion": "talk",
+      "category": "lipsync"
+    },
+    {
+      "id": "talk_open",
+      "file": "/sprites/talk_open.png",
+      "label": "Bicara (Terbuka)",
+      "emotion": "talk",
+      "category": "lipsync"
+    },
+    {
+      "id": "wave_greet",
+      "file": "/sprites/wave_greet.png",
+      "label": "Melambai",
+      "emotion": "wave",
+      "category": "motion"
+    },
+    {
+      "id": "thinking",
+      "file": "/sprites/thinking.png",
+      "label": "Berpikir",
+      "emotion": "thinking",
+      "category": "motion"
+    },
+    {
+      "id": "happy_cheer",
+      "file": "/sprites/happy_cheer.png",
+      "label": "Senang / Ceria",
+      "emotion": "happy",
+      "category": "motion"
+    },
+    {
+      "id": "action_launch",
+      "file": "/sprites/action_launch.png",
+      "label": "Menjalankan Aksi",
+      "emotion": "action",
+      "category": "motion"
+    },
+    {
+      "id": "surprised",
+      "file": "/sprites/surprised.png",
+      "label": "Terkejut",
+      "emotion": "surprised",
+      "category": "motion"
+    },
+    {
+      "id": "listening",
+      "file": "/sprites/listening.png",
+      "label": "Mendengarkan",
+      "emotion": "listening",
+      "category": "motion"
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "name": "hana-vtuber-desktop",
+  "version": "1.0.0",
+  "description": "Transparent desktop anime VTuber overlay for Hana AI Assistant",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron ."
+  },
+  "devDependencies": {
+    "electron": "^45.8.2"
+  },
+  "dependencies": {
+    "sisi-b-psx-horror": "file:../..",
+    "three": "^0.188.0"
+  }
+}

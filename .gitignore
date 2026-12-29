@@ -1,0 +1,18 @@
+# Python
+backend/.venv/
+backend/config.json
+backend/memory.json
+backend/long_term_memory.json
+backend/action_log.json
+__pycache__/
+*.py[cod]
+
+# Node / Electron
+desktop/node_modules/
+
+# Raw sprite, voice, 3D & RVC model files
+assets/raw/
+assets/voice_ref/
+assets/model3d/
+assets/rvc_models/
+assets/_backup_action_launch_orig.png

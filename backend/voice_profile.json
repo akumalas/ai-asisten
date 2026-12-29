@@ -1,0 +1,41 @@
+{
+  "source": "https://youtu.be/DRrbSiLSDEg?si=M5mfuzGuopc1pTyK",
+  "source_type": "youtube",
+  "learned_at": "2026-12-29T15:25:37",
+  "note": "Dipelajari dari audio referensi YouTube (75.0s, 1859 frame bersuara).",
+  "reference_metrics": {
+    "duration_sec": 75.0,
+    "f0_frames": 1859,
+    "f0_median_hz": 282.4,
+    "f0_p25_hz": 230.8,
+    "f0_p75_hz": 352.9,
+    "f0_range_hz": 122.2,
+    "voiced_ratio": 0.666,
+    "avg_pause_ms": 165.0,
+    "spectral_centroid_hz": 2069.3,
+    "warmth_ratio": 0.2704,
+    "air_ratio": 0.0068
+  },
+  "baseline_metrics": {
+    "duration_sec": 13.6,
+    "f0_frames": 464,
+    "f0_median_hz": 235.3,
+    "f0_p25_hz": 206.9,
+    "f0_p75_hz": 263.7,
+    "f0_range_hz": 56.8,
+    "voiced_ratio": 0.552,
+    "avg_pause_ms": 495.0,
+    "spectral_centroid_hz": 1152.4,
+    "warmth_ratio": 0.8418,
+    "air_ratio": 0.0001
+  },
+  "tts_calibration": {
+    "pitch_delta_hz": 2,
+    "rate_delta_pct": -3,
+    "warmth_gain_db": 1.8,
+    "presence_cut_db": -1.69,
+    "air_gain_db": 2.19,
+    "comp_ratio": 2.6,
+    "reverb_decay": 0.075
+  }
+}
