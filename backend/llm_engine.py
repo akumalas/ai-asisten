@@ -17,6 +17,54 @@ from desktop_tools import (
 from long_term_memory import build_memory_prompt_block
 from vision_engine import capture_screen_jpeg
 
+_http_clients: Dict[int, httpx.AsyncClient] = {}
+
+
+def _get_http_client() -> httpx.AsyncClient:
+    loop_id = id(asyncio.get_running_loop())
+    client = _http_clients.get(loop_id)
+    if client is None or client.is_closed:
+        client = httpx.AsyncClient(
+            timeout=httpx.Timeout(60.0, connect=10.0),
+            limits=httpx.Limits(max_keepalive_connections=16, max_connections=32, keepalive_expiry=60.0),
+        )
+        _http_clients[loop_id] = client
+    return client
+
+
+async def close_http_clients() -> None:
+    clients = list(_http_clients.values())
+    _http_clients.clear()
+    for client in clients:
+        try:
+            if not client.is_closed:
+                await client.aclose()
+        except Exception:
+            pass
+
+
+_TOOL_INTENT_RE = re.compile(
+    r"(?:buka|open|tutup|close|jalankan|run|launch|start|cari|search|google|youtube|\byt\b|web|situs|link|"
+    r"folder|file|berkas|explorer|desktop|download|dokumen|terminal|cmd|powershell|shell|\bgit\b|python|"
+    r"node|npm|pip|ping|\bip\b|wifi|jaringan|port|proses|cpu|ram|memori|memory|baterai|battery|jam|waktu|"
+    r"pukul|tanggal|hari ini|volume|suara|mute|unmute|lagu|musik|song|spotify|pause|play|next|prev|piano|"
+    r"roblox|midi|layar|screen|screenshot|\bss\b|ingat|catat|simpan|lupa|hapus|namaku|nama saya|panggil|"
+    r"hobi|suka|kerja|tinggal|ultah|ulang tahun|favorit|aplikasi|\bapp\b|kalkulator|calculator|notepad|"
+    r"chrome|edge|firefox|discord|whatsapp|\bwa\b|vscode|vs code|steam|word|excel|paint|settings|pengaturan|"
+    r"task manager|cek|check|info|status|spek|spec|disk|hitung|buat|edit|tulis|daftar|list|stop|berhenti|matikan)",
+    flags=re.IGNORECASE,
+)
+
+
+def _message_may_need_tools(message: str) -> bool:
+    t = (message or "").strip()
+    if not t:
+        return False
+    low = t.lower()
+    if any(tok in low for tok in ("http", "www.", ":\\", "~/", "./", "--", ".py", ".js", ".exe", ".mid", "terminal:", "ps:", "cmd:")):
+        return True
+    return bool(_TOOL_INTENT_RE.search(t))
+
 VALID_EMOTIONS = (
     "neutral",
     "happy",
@@ -31,6 +79,15 @@ VALID_EMOTIONS = (
     "angry",
     "love",
     "sad",
+    "blush_avert",
+    "blush_red",
+    "blush_curt",
+    "blush_bashful",
+    "blush_surprised",
+    "blush_embarrassed",
+    "blush_happy",
+    "blush_nervous",
+    "blush_counter",
 )
 
 PERSONALITY_PROMPTS: Dict[str, str] = {
@@ -45,7 +102,7 @@ PERSONALITY_PROMPTS: Dict[str, str] = {
         "Gaya bicara:\n"
         '- Mulai reaksi dengan gengsi/ketus lucu atau salting manis (mis. "Hmph!", "Ih...", "B-bukan berarti aku peduli ya...", "Jangan salah paham!", atau dalam Jepang "ふんっ", "べ、別にあなたのためじゃないんだからねっ…", "もー、しょうがないわね…"), lalu lunak, perhatian, dan manja di bagian akhir kalimat.\n'
         "- Tetap manis, sopan, dan hangat — jangan pernah benar-benar kasar, dingin, atau menyakitkan.\n"
-        '- Sering pakai tag emosi seperti [emotion:shy] (salting/blush), [emotion:angry] (ketus/ngambek lucu), [emotion:love] (manja/sayang), [emotion:surprised], [emotion:happy], atau [emotion:wink] saat bereaksi.'
+        '- Sering pakai tag ekspresi blush anime seperti [emotion:blush_avert] (melengos malu), [emotion:blush_red] (merah padam), [emotion:blush_curt] (ketus/hmph), [emotion:blush_bashful] (tersipu manis), [emotion:blush_surprised] (kaget salting), [emotion:blush_embarrassed] (malu berat), [emotion:blush_happy] (senang merona), [emotion:blush_nervous] (panik salting), atau [emotion:blush_counter] (marah tsundere).'
     ),
     "cheerful": (
         "Kamu adalah Akeno dengan kepribadian CERIA MANIS yang hangat, ramah, optimis, energik, dan akrab seperti sahabat dekat.\n"
@@ -57,8 +114,9 @@ PERSONALITY_PROMPTS: Dict[str, str] = {
 SHARED_SYSTEM_RULES = """Aturan umum:
 - Jawab singkat dan enak didengar saat dibacakan suara (1-3 kalimat), kecuali pengguna meminta penjelasan panjang.
 - Awali SETIAP jawaban dengan SATU tag emosi di paling depan:
-  [emotion:neutral] | [emotion:happy] | [emotion:wave] | [emotion:thinking] | [emotion:action] | [emotion:surprised] | [emotion:listening] | [emotion:shy] | [emotion:wink] | [emotion:sultry] | [emotion:angry] | [emotion:love] | [emotion:sad]
+  [emotion:neutral] | [emotion:happy] | [emotion:wave] | [emotion:thinking] | [emotion:action] | [emotion:surprised] | [emotion:listening] | [emotion:shy] | [emotion:wink] | [emotion:sultry] | [emotion:angry] | [emotion:love] | [emotion:sad] | [emotion:blush_avert] | [emotion:blush_red] | [emotion:blush_curt] | [emotion:blush_bashful] | [emotion:blush_surprised] | [emotion:blush_embarrassed] | [emotion:blush_happy] | [emotion:blush_nervous] | [emotion:blush_counter]
 - Gunakan tools desktop yang tersedia setiap kali pengguna meminta membuka aplikasi, website, folder, mengecek info laptop/jam/baterai, atau mengontrol volume/media.
+- Kamu memiliki akses terminal Windows (`run_terminal_command`, PowerShell atau CMD) untuk mengecek file, git, python, node/npm, jaringan (ipconfig/ping), proses, menjalankan skrip, atau membuka jendela terminal terlihat (`visible: true`). Setelah menjalankan perintah terminal, ringkas hasil outputnya secara singkat, jelas, dan mudah dipahami.
 - Kamu juga bisa bermain piano secara otomatis di Roblox menggunakan tool `play_roblox_piano` (mendukung lagu bawaan seperti Für Elise, Canon in D, River Flows in You, Interstellar, Unravel, Happy Birthday, Twinkle, notasi Virtual Piano custom, atau file `.mid`), `stop_roblox_piano`, dan `list_roblox_piano_songs`. Ingatkan pengguna bahwa mereka bisa menekan tombol `F8` kapan saja untuk menghentikan permainan.
 - Gunakan tool memori (`remember_fact`) secara proaktif setiap kali pengguna menyebutkan nama/panggilan, hobi, preferensi, aplikasi favorit, pekerjaan, atau fakta penting tentang dirinya agar kamu selalu mengingatnya lintas sesi. Gunakan `recall_memories` saat perlu mengingat detail lama, dan `forget_memory` jika diminta melupakan sesuatu.
 - Jika nama pengguna sudah ada di memori, sapa/panggil dengan namanya secara natural.
@@ -193,11 +251,11 @@ def extract_emotion(text: str, actions: List[str]) -> Tuple[str, str]:
 async def list_ollama_models(ollama_url: str) -> List[str]:
     base = (ollama_url or "http://127.0.0.1:11434").rstrip("/")
     try:
-        async with httpx.AsyncClient(timeout=5.0) as client:
-            resp = await client.get(f"{base}/api/tags")
-            if resp.status_code == 200:
-                data = resp.json()
-                return [str(m["name"]) for m in data.get("models", []) if m.get("name")]
+        client = _get_http_client()
+        resp = await client.get(f"{base}/api/tags", timeout=5.0)
+        if resp.status_code == 200:
+            data = resp.json()
+            return [str(m["name"]) for m in data.get("models", []) if m.get("name")]
     except Exception:
         pass
     return []
@@ -219,45 +277,45 @@ async def list_ninerouter_models(base_url: str, api_key: str = "") -> Dict[str, 
     if key:
         headers["Authorization"] = f"Bearer {key}"
     try:
-        async with httpx.AsyncClient(timeout=6.0) as client:
-            resp = await client.get(f"{base}/models", headers=headers)
-            if resp.status_code == 401 and not key:
-                resp = await client.get(f"{base}/models", headers={"Authorization": "Bearer sk-9router"})
-            if resp.status_code == 401:
-                return {
-                    "ok": False,
-                    "running": True,
-                    "requires_key": True,
-                    "url": base,
-                    "models": [],
-                    "error": "9Router aktif, namun membutuhkan API Key dari dashboard (http://localhost:20128).",
-                }
-            if resp.status_code != 200:
-                return {
-                    "ok": False,
-                    "running": True,
-                    "requires_key": False,
-                    "url": base,
-                    "models": [],
-                    "error": f"9Router merespons HTTP {resp.status_code}.",
-                }
-            data = resp.json()
-            items = data.get("data") or data.get("models") or []
-            models: List[str] = []
-            for item in items:
-                if isinstance(item, dict):
-                    mid = str(item.get("id") or item.get("name") or "").strip()
-                else:
-                    mid = str(item).strip()
-                if mid and mid not in models:
-                    models.append(mid)
+        client = _get_http_client()
+        resp = await client.get(f"{base}/models", headers=headers, timeout=6.0)
+        if resp.status_code == 401 and not key:
+            resp = await client.get(f"{base}/models", headers={"Authorization": "Bearer sk-9router"}, timeout=6.0)
+        if resp.status_code == 401:
             return {
-                "ok": True,
+                "ok": False,
+                "running": True,
+                "requires_key": True,
+                "url": base,
+                "models": [],
+                "error": "9Router aktif, namun membutuhkan API Key dari dashboard (http://localhost:20128).",
+            }
+        if resp.status_code != 200:
+            return {
+                "ok": False,
                 "running": True,
                 "requires_key": False,
                 "url": base,
-                "models": models,
+                "models": [],
+                "error": f"9Router merespons HTTP {resp.status_code}.",
             }
+        data = resp.json()
+        items = data.get("data") or data.get("models") or []
+        models: List[str] = []
+        for item in items:
+            if isinstance(item, dict):
+                mid = str(item.get("id") or item.get("name") or "").strip()
+            else:
+                mid = str(item).strip()
+            if mid and mid not in models:
+                models.append(mid)
+        return {
+            "ok": True,
+            "running": True,
+            "requires_key": False,
+            "url": base,
+            "models": models,
+        }
     except Exception:
         return {
             "ok": False,
@@ -363,6 +421,8 @@ def _format_action_label(tool_name: str, result: Dict[str, Any]) -> str:
         return "Piano dihentikan"
     if tool_name == "list_roblox_piano_songs" and result.get("ok"):
         return f"Daftar {result.get('count', 0)} lagu piano"
+    if tool_name == "run_terminal_command":
+        return str(result.get("message") or result.get("error") or "Terminal dijalankan")
     return str(result.get("error", f"Gagal: {tool_name}"))
 
 
@@ -480,27 +540,28 @@ async def generate_vision_reply(
             base = str(cfg.get("openai_base_url", "https://api.openai.com/v1")).rstrip("/")
             api_key = str(cfg.get("openai_api_key", "")).strip()
             model = str(cfg.get("openai_model", "gpt-4o-mini")).strip() or "gpt-4o-mini"
-            async with httpx.AsyncClient(timeout=45.0) as client:
-                resp = await client.post(
-                    f"{base}/chat/completions",
-                    headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-                    json={
-                        "model": model,
-                        "messages": [
-                            {"role": "system", "content": build_system_prompt(cfg)},
-                            {
-                                "role": "user",
-                                "content": [
-                                    {"type": "text", "text": prompt},
-                                    {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64_img}"}},
-                                ],
-                            },
-                        ],
-                        "temperature": 0.6,
-                    },
-                )
-                resp.raise_for_status()
-                raw_text = str(resp.json()["choices"][0]["message"].get("content", "")).strip()
+            client = _get_http_client()
+            resp = await client.post(
+                f"{base}/chat/completions",
+                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                json={
+                    "model": model,
+                    "messages": [
+                        {"role": "system", "content": build_system_prompt(cfg)},
+                        {
+                            "role": "user",
+                            "content": [
+                                {"type": "text", "text": prompt},
+                                {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64_img}"}},
+                            ],
+                        },
+                    ],
+                    "temperature": 0.6,
+                },
+                timeout=45.0,
+            )
+            resp.raise_for_status()
+            raw_text = str(resp.json()["choices"][0]["message"].get("content", "")).strip()
             disp, sp_txt, sp_lang, emotion = parse_reply_with_speech(
                 raw_text or "Layar sudah Akeno lihat.", ["Melihat layar"], str(cfg.get("speech_language", "auto"))
             )
@@ -524,27 +585,28 @@ async def generate_vision_reply(
                     model = str(listed["models"][0])
             if not model:
                 raise ValueError("Model 9Router belum dipilih atau belum ada provider terhubung di http://localhost:20128.")
-            async with httpx.AsyncClient(timeout=50.0) as client:
-                resp = await client.post(
-                    f"{base}/chat/completions",
-                    headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-                    json={
-                        "model": model,
-                        "messages": [
-                            {"role": "system", "content": build_system_prompt(cfg)},
-                            {
-                                "role": "user",
-                                "content": [
-                                    {"type": "text", "text": prompt},
-                                    {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64_img}"}},
-                                ],
-                            },
-                        ],
-                        "temperature": 0.6,
-                    },
-                )
-                resp.raise_for_status()
-                raw_text = str(resp.json()["choices"][0]["message"].get("content", "")).strip()
+            client = _get_http_client()
+            resp = await client.post(
+                f"{base}/chat/completions",
+                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                json={
+                    "model": model,
+                    "messages": [
+                        {"role": "system", "content": build_system_prompt(cfg)},
+                        {
+                            "role": "user",
+                            "content": [
+                                {"type": "text", "text": prompt},
+                                {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64_img}"}},
+                            ],
+                        },
+                    ],
+                    "temperature": 0.6,
+                },
+                timeout=50.0,
+            )
+            resp.raise_for_status()
+            raw_text = str(resp.json()["choices"][0]["message"].get("content", "")).strip()
             disp, sp_txt, sp_lang, emotion = parse_reply_with_speech(
                 raw_text or "Layar sudah Akeno lihat.", ["Melihat layar"], str(cfg.get("speech_language", "auto"))
             )
@@ -561,20 +623,21 @@ async def generate_vision_reply(
         if provider == "ollama":
             base = str(cfg.get("ollama_url", "http://127.0.0.1:11434")).rstrip("/")
             model = str(cfg.get("ollama_model", "llama3.2")).strip() or "llama3.2"
-            async with httpx.AsyncClient(timeout=60.0) as client:
-                resp = await client.post(
-                    f"{base}/api/chat",
-                    json={
-                        "model": model,
-                        "stream": False,
-                        "messages": [
-                            {"role": "system", "content": build_system_prompt(cfg)},
-                            {"role": "user", "content": prompt, "images": [b64_img]},
-                        ],
-                    },
-                )
-                resp.raise_for_status()
-                raw_text = str(resp.json().get("message", {}).get("content", "")).strip()
+            client = _get_http_client()
+            resp = await client.post(
+                f"{base}/api/chat",
+                json={
+                    "model": model,
+                    "stream": False,
+                    "messages": [
+                        {"role": "system", "content": build_system_prompt(cfg)},
+                        {"role": "user", "content": prompt, "images": [b64_img]},
+                    ],
+                },
+                timeout=60.0,
+            )
+            resp.raise_for_status()
+            raw_text = str(resp.json().get("message", {}).get("content", "")).strip()
             disp, sp_txt, sp_lang, emotion = parse_reply_with_speech(
                 raw_text or "Layar sudah Akeno lihat.", ["Melihat layar"], str(cfg.get("speech_language", "auto"))
             )
@@ -647,9 +710,10 @@ async def _run_gemini_chat(
         raise ValueError("GEMINI_KEY_MISSING")
 
     client = create_gemini_client(api_key)
-    tools = _build_gemini_tools()
+    use_tools = bool(audio_bytes) or _message_may_need_tools(user_message)
+    tools = _build_gemini_tools() if use_tools else None
     contents: List[Any] = []
-    for item in history[-12:]:
+    for item in history[-8:]:
         role = "user" if item.get("role") == "user" else "model"
         txt = str(item.get("content", "")).strip()
         if txt:
@@ -671,11 +735,13 @@ async def _run_gemini_chat(
         contents.append(types.Content(role="user", parts=[types.Part.from_text(text=user_message)]))
 
     actions: List[str] = []
-    config = types.GenerateContentConfig(
-        system_instruction=build_system_prompt(cfg),
-        tools=tools,
-        temperature=0.7,
-    )
+    config_kwargs: Dict[str, Any] = {
+        "system_instruction": build_system_prompt(cfg),
+        "temperature": 0.7,
+    }
+    if tools:
+        config_kwargs["tools"] = tools
+    config = types.GenerateContentConfig(**config_kwargs)
 
     final_text = ""
     for _ in range(4):
@@ -719,10 +785,11 @@ async def _run_ollama_chat(
 ) -> Tuple[str, str, str, str, List[str]]:
     base = str(cfg.get("ollama_url", "http://127.0.0.1:11434")).rstrip("/")
     model = str(cfg.get("ollama_model", "llama3.2")).strip() or "llama3.2"
-    tools = get_tool_schemas()
+    use_tools = _message_may_need_tools(user_message)
+    tools = get_tool_schemas() if use_tools else None
 
     messages: List[Dict[str, Any]] = [{"role": "system", "content": build_system_prompt(cfg)}]
-    for item in history[-12:]:
+    for item in history[-8:]:
         role = "user" if item.get("role") == "user" else "assistant"
         messages.append({"role": role, "content": str(item.get("content", ""))})
     messages.append({"role": "user", "content": user_message})
@@ -730,42 +797,44 @@ async def _run_ollama_chat(
     actions: List[str] = []
     final_text = ""
 
-    async with httpx.AsyncClient(timeout=60.0) as client:
-        for _ in range(4):
-            payload: Dict[str, Any] = {
-                "model": model,
-                "messages": messages,
-                "stream": False,
-                "tools": tools,
-            }
-            resp = await client.post(f"{base}/api/chat", json=payload)
-            if resp.status_code == 400 and "tool" in resp.text.lower():
-                # Retry without tools schema for older Ollama models
-                payload.pop("tools", None)
-                resp = await client.post(f"{base}/api/chat", json=payload)
-            resp.raise_for_status()
-            data = resp.json()
-            msg = data.get("message", {}) or {}
-            tcalls = msg.get("tool_calls") or []
-            if tcalls:
-                messages.append(msg)
-                for tc in tcalls:
-                    fn = tc.get("function", {}) or {}
-                    name = str(fn.get("name", ""))
-                    raw_args = fn.get("arguments", {})
-                    if isinstance(raw_args, str):
-                        try:
-                            args = json.loads(raw_args)
-                        except Exception:
-                            args = {}
-                    else:
-                        args = dict(raw_args or {})
-                    res = execute_tool(name, args, cfg)
-                    actions.append(_format_action_label(name, res))
-                    messages.append({"role": "tool", "content": json.dumps(res, ensure_ascii=False)})
-                continue
-            final_text = str(msg.get("content", "")).strip()
-            break
+    client = _get_http_client()
+    for _ in range(4):
+        payload: Dict[str, Any] = {
+            "model": model,
+            "messages": messages,
+            "stream": False,
+        }
+        if tools and use_tools:
+            payload["tools"] = tools
+        resp = await client.post(f"{base}/api/chat", json=payload, timeout=60.0)
+        if resp.status_code == 400 and use_tools and "tool" in resp.text.lower():
+            # Retry without tools schema for older Ollama models
+            use_tools = False
+            payload.pop("tools", None)
+            resp = await client.post(f"{base}/api/chat", json=payload, timeout=60.0)
+        resp.raise_for_status()
+        data = resp.json()
+        msg = data.get("message", {}) or {}
+        tcalls = msg.get("tool_calls") or []
+        if tcalls and use_tools:
+            messages.append(msg)
+            for tc in tcalls:
+                fn = tc.get("function", {}) or {}
+                name = str(fn.get("name", ""))
+                raw_args = fn.get("arguments", {})
+                if isinstance(raw_args, str):
+                    try:
+                        args = json.loads(raw_args)
+                    except Exception:
+                        args = {}
+                else:
+                    args = dict(raw_args or {})
+                res = execute_tool(name, args, cfg)
+                actions.append(_format_action_label(name, res))
+                messages.append({"role": "tool", "content": json.dumps(res, ensure_ascii=False)})
+            continue
+        final_text = str(msg.get("content", "")).strip()
+        break
 
     disp, sp_txt, sp_lang, emotion = parse_reply_with_speech(
         final_text or "Baik, ada lagi yang bisa Akeno bantu?", actions, str(cfg.get("speech_language", "auto"))
@@ -786,47 +855,52 @@ async def _run_openai_chat(
 
     headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
     messages: List[Dict[str, Any]] = [{"role": "system", "content": build_system_prompt(cfg)}]
-    for item in history[-12:]:
+    for item in history[-8:]:
         role = "user" if item.get("role") == "user" else "assistant"
         messages.append({"role": role, "content": str(item.get("content", ""))})
     messages.append({"role": "user", "content": user_message})
 
-    tools = get_tool_schemas()
+    use_tools = _message_may_need_tools(user_message)
+    tools = get_tool_schemas() if use_tools else None
     actions: List[str] = []
     final_text = ""
 
-    async with httpx.AsyncClient(timeout=45.0) as client:
-        for _ in range(4):
-            resp = await client.post(
-                f"{base}/chat/completions",
-                headers=headers,
-                json={"model": model, "messages": messages, "tools": tools, "temperature": 0.7},
-            )
-            resp.raise_for_status()
-            data = resp.json()
-            msg = data["choices"][0]["message"]
-            tcalls = msg.get("tool_calls") or []
-            if tcalls:
-                messages.append(msg)
-                for tc in tcalls:
-                    fn = tc.get("function", {}) or {}
-                    name = str(fn.get("name", ""))
-                    try:
-                        args = json.loads(fn.get("arguments") or "{}")
-                    except Exception:
-                        args = {}
-                    res = execute_tool(name, args, cfg)
-                    actions.append(_format_action_label(name, res))
-                    messages.append(
-                        {
-                            "role": "tool",
-                            "tool_call_id": tc.get("id", ""),
-                            "content": json.dumps(res, ensure_ascii=False),
-                        }
-                    )
-                continue
-            final_text = str(msg.get("content", "")).strip()
-            break
+    client = _get_http_client()
+    for _ in range(4):
+        body_oa: Dict[str, Any] = {"model": model, "messages": messages, "temperature": 0.7}
+        if tools and use_tools:
+            body_oa["tools"] = tools
+        resp = await client.post(
+            f"{base}/chat/completions",
+            headers=headers,
+            json=body_oa,
+            timeout=45.0,
+        )
+        resp.raise_for_status()
+        data = resp.json()
+        msg = data["choices"][0]["message"]
+        tcalls = msg.get("tool_calls") or []
+        if tcalls and use_tools:
+            messages.append(msg)
+            for tc in tcalls:
+                fn = tc.get("function", {}) or {}
+                name = str(fn.get("name", ""))
+                try:
+                    args = json.loads(fn.get("arguments") or "{}")
+                except Exception:
+                    args = {}
+                res = execute_tool(name, args, cfg)
+                actions.append(_format_action_label(name, res))
+                messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": tc.get("id", ""),
+                        "content": json.dumps(res, ensure_ascii=False),
+                    }
+                )
+            continue
+        final_text = str(msg.get("content", "")).strip()
+        break
 
     disp, sp_txt, sp_lang, emotion = parse_reply_with_speech(
         final_text or "Baik, ada lagi yang bisa Akeno bantu?", actions, str(cfg.get("speech_language", "auto"))
@@ -856,56 +930,56 @@ async def _run_ninerouter_chat(
 
     headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
     messages: List[Dict[str, Any]] = [{"role": "system", "content": build_system_prompt(cfg)}]
-    for item in history[-12:]:
+    for item in history[-8:]:
         role = "user" if item.get("role") == "user" else "assistant"
         messages.append({"role": role, "content": str(item.get("content", ""))})
     messages.append({"role": "user", "content": user_message})
 
-    tools = get_tool_schemas()
-    use_tools = True
+    use_tools = _message_may_need_tools(user_message)
+    tools = get_tool_schemas() if use_tools else None
     actions: List[str] = []
     final_text = ""
 
-    async with httpx.AsyncClient(timeout=55.0) as client:
-        for _ in range(4):
-            body: Dict[str, Any] = {
-                "model": model,
-                "messages": messages,
-                "temperature": 0.7,
-                "stream": False,
-            }
-            if use_tools:
-                body["tools"] = tools
-            resp = await client.post(f"{base}/chat/completions", headers=headers, json=body)
-            if resp.status_code == 400 and use_tools and ("tool" in resp.text.lower() or "function" in resp.text.lower()):
-                use_tools = False
-                body.pop("tools", None)
-                resp = await client.post(f"{base}/chat/completions", headers=headers, json=body)
-            resp.raise_for_status()
-            data = resp.json()
-            msg = data["choices"][0]["message"]
-            tcalls = msg.get("tool_calls") or []
-            if tcalls and use_tools:
-                messages.append(msg)
-                for tc in tcalls:
-                    fn = tc.get("function", {}) or {}
-                    name = str(fn.get("name", ""))
-                    try:
-                        args = json.loads(fn.get("arguments") or "{}")
-                    except Exception:
-                        args = {}
-                    res = execute_tool(name, args, cfg)
-                    actions.append(_format_action_label(name, res))
-                    messages.append(
-                        {
-                            "role": "tool",
-                            "tool_call_id": tc.get("id", ""),
-                            "content": json.dumps(res, ensure_ascii=False),
-                        }
-                    )
-                continue
-            final_text = str(msg.get("content", "")).strip()
-            break
+    client = _get_http_client()
+    for _ in range(4):
+        body: Dict[str, Any] = {
+            "model": model,
+            "messages": messages,
+            "temperature": 0.7,
+            "stream": False,
+        }
+        if tools and use_tools:
+            body["tools"] = tools
+        resp = await client.post(f"{base}/chat/completions", headers=headers, json=body, timeout=55.0)
+        if resp.status_code == 400 and use_tools and ("tool" in resp.text.lower() or "function" in resp.text.lower()):
+            use_tools = False
+            body.pop("tools", None)
+            resp = await client.post(f"{base}/chat/completions", headers=headers, json=body, timeout=55.0)
+        resp.raise_for_status()
+        data = resp.json()
+        msg = data["choices"][0]["message"]
+        tcalls = msg.get("tool_calls") or []
+        if tcalls and use_tools:
+            messages.append(msg)
+            for tc in tcalls:
+                fn = tc.get("function", {}) or {}
+                name = str(fn.get("name", ""))
+                try:
+                    args = json.loads(fn.get("arguments") or "{}")
+                except Exception:
+                    args = {}
+                res = execute_tool(name, args, cfg)
+                actions.append(_format_action_label(name, res))
+                messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": tc.get("id", ""),
+                        "content": json.dumps(res, ensure_ascii=False),
+                    }
+                )
+            continue
+        final_text = str(msg.get("content", "")).strip()
+        break
 
     disp, sp_txt, sp_lang, emotion = parse_reply_with_speech(
         final_text or "Baik, ada lagi yang bisa Akeno bantu?", actions, str(cfg.get("speech_language", "auto"))

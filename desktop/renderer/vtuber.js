@@ -18,28 +18,42 @@
     action: "action_launch",
     surprised: "surprised",
     listening: "listening",
-    shy: "listening",
-    angry: "action_launch",
-    love: "happy_cheer",
-    sad: "thinking",
-    wink: "happy_cheer",
+    shy: "blush_avert",
+    angry: "blush_counter",
+    love: "blush_happy",
+    sad: "blush_embarrassed",
+    wink: "blush_bashful",
     sultry: "listening",
+    blush_avert: "blush_avert",
+    blush_red: "blush_red",
+    blush_curt: "blush_curt",
+    blush_bashful: "blush_bashful",
+    blush_surprised: "blush_surprised",
+    blush_embarrassed: "blush_embarrassed",
+    blush_happy: "blush_happy",
+    blush_nervous: "blush_nervous",
+    blush_counter: "blush_counter",
   };
 
   const POSES_2D = [
     { id: "neutral", label: "Idle (Netral)", emotion: "neutral" },
-    { id: "shy", label: "Malu / Blush", emotion: "shy" },
-    { id: "angry", label: "Marah / Kesal", emotion: "angry" },
-    { id: "love", label: "Sayang / Manja", emotion: "love" },
+    { id: "blush_avert", label: "Melengos Malu", emotion: "blush_avert" },
+    { id: "blush_red", label: "Merah Padam", emotion: "blush_red" },
+    { id: "blush_curt", label: "Ketus (Hmph!)", emotion: "blush_curt" },
+    { id: "blush_bashful", label: "Tersipu Manis", emotion: "blush_bashful" },
+    { id: "blush_surprised", label: "Kaget Salting", emotion: "blush_surprised" },
+    { id: "blush_embarrassed", label: "Malu Berat", emotion: "blush_embarrassed" },
+    { id: "blush_happy", label: "Senang Merona", emotion: "blush_happy" },
+    { id: "blush_nervous", label: "Panik Salting", emotion: "blush_nervous" },
+    { id: "blush_counter", label: "Marah Tsundere", emotion: "blush_counter" },
     { id: "happy", label: "Senang / Ceria", emotion: "happy" },
     { id: "surprised", label: "Terkejut", emotion: "surprised" },
-    { id: "sad", label: "Sedih / Ngambek", emotion: "sad" },
-    { id: "wink", label: "Wink Menggoda", emotion: "wink" },
-    { id: "sultry", label: "Elegan (Ara~)", emotion: "sultry" },
     { id: "wave", label: "Melambai", emotion: "wave" },
     { id: "thinking", label: "Berpikir", emotion: "thinking" },
     { id: "action", label: "Menjalankan Aksi", emotion: "action" },
     { id: "listening", label: "Mendengarkan", emotion: "listening" },
+    { id: "love", label: "Sayang / Manja", emotion: "love" },
+    { id: "sultry", label: "Elegan (Ara~)", emotion: "sultry" },
   ];
 
   const SPEAKING_GESTURES = [
@@ -52,18 +66,27 @@
 
   const SPEAKING_ACCENT_POSES = {
     neutral: ["wave_greet", "listening", "thinking"],
-    happy: ["happy_cheer", "wave_greet"],
-    love: ["happy_cheer", "listening"],
-    shy: ["listening", "thinking"],
-    angry: ["action_launch", "surprised"],
-    surprised: ["surprised", "action_launch"],
-    wave: ["wave_greet", "happy_cheer"],
-    action: ["action_launch", "happy_cheer"],
-    thinking: ["thinking", "listening"],
-    sad: ["thinking", "listening"],
-    wink: ["happy_cheer", "wave_greet"],
-    sultry: ["listening", "happy_cheer"],
-    listening: ["listening", "wave_greet"],
+    happy: ["happy_cheer", "blush_happy", "wave_greet"],
+    love: ["blush_happy", "blush_bashful", "happy_cheer"],
+    shy: ["blush_avert", "blush_bashful", "blush_red", "blush_embarrassed"],
+    angry: ["blush_counter", "blush_curt", "action_launch"],
+    surprised: ["blush_surprised", "surprised", "blush_nervous"],
+    wave: ["wave_greet", "blush_happy", "happy_cheer"],
+    action: ["action_launch", "blush_counter", "happy_cheer"],
+    thinking: ["thinking", "blush_avert", "listening"],
+    sad: ["blush_embarrassed", "blush_avert", "thinking"],
+    wink: ["blush_bashful", "blush_happy", "wave_greet"],
+    sultry: ["listening", "blush_bashful", "blush_happy"],
+    listening: ["listening", "blush_avert", "wave_greet"],
+    blush_avert: ["blush_avert", "blush_bashful", "blush_embarrassed"],
+    blush_red: ["blush_red", "blush_nervous", "blush_avert"],
+    blush_curt: ["blush_curt", "blush_counter", "blush_avert"],
+    blush_bashful: ["blush_bashful", "blush_happy", "blush_avert"],
+    blush_surprised: ["blush_surprised", "blush_nervous", "surprised"],
+    blush_embarrassed: ["blush_embarrassed", "blush_red", "blush_avert"],
+    blush_happy: ["blush_happy", "blush_bashful", "happy_cheer"],
+    blush_nervous: ["blush_nervous", "blush_red", "blush_surprised"],
+    blush_counter: ["blush_counter", "blush_curt", "blush_nervous"],
   };
 
   class HanaVTuberEngine {
@@ -347,7 +370,13 @@
 
       // Fallback: plain Blob URL HTMLAudioElement (no crossOrigin!)
       try {
-        const blob = new Blob([bytes], { type: "audio/mpeg" });
+        const isWav =
+          bytes.length >= 12 &&
+          bytes[0] === 0x52 &&
+          bytes[1] === 0x49 &&
+          bytes[2] === 0x46 &&
+          bytes[3] === 0x46;
+        const blob = new Blob([bytes], { type: isWav ? "audio/wav" : "audio/mpeg" });
         const url = URL.createObjectURL(blob);
         this.currentBlobUrl = url;
         const audio = new Audio(url);
@@ -520,7 +549,7 @@
       let tsy = 1.0 + Math.sin(t * breathRate) * 0.011;
 
       // Emotion-specific idle/active body physics
-      if (emo === "angry") {
+      if (emo === "angry" || emo === "blush_counter") {
         const age = (now - this.emotionStartAt) / 1000;
         const decay = Math.max(0.22, Math.exp(-age * 0.9));
         tx += Math.sin(t * 28.0) * 1.9 * dpr * decay;
@@ -528,18 +557,21 @@
         tsx += 0.012;
         tsy += 0.015;
         trot += Math.sin(t * 5.2) * 0.014;
-      } else if (emo === "shy") {
+      } else if (emo === "blush_nervous") {
+        tx += Math.sin(t * 16.0) * 2.2 * dpr;
+        trot += Math.sin(t * 6.0) * 0.018;
+      } else if (emo === "shy" || emo === "blush_avert" || emo === "blush_red" || emo === "blush_bashful" || emo === "blush_curt") {
         tx += Math.sin(t * 2.6) * 4.5 * dpr;
         trot += Math.sin(t * 2.6) * 0.026;
         ty += 2.0 * dpr;
-      } else if (emo === "sad") {
+      } else if (emo === "sad" || emo === "blush_embarrassed") {
         ty += 6.5 * dpr;
         trot += Math.sin(t * 0.7) * 0.018 - 0.012;
         tsy -= 0.012;
-      } else if (emo === "happy" || emo === "love") {
+      } else if (emo === "happy" || emo === "love" || emo === "blush_happy") {
         ty -= Math.abs(Math.sin(t * 4.2)) * 4.5 * dpr;
         trot += Math.sin(t * 2.2) * 0.022;
-      } else if (emo === "surprised") {
+      } else if (emo === "surprised" || emo === "blush_surprised") {
         const age = (now - this.emotionStartAt) / 1000;
         const jolt = Math.exp(-age * 4.5);
         ty -= jolt * 10.0 * dpr;
@@ -823,35 +855,67 @@
 
       ctx.save();
       ctx.globalAlpha = alpha;
+      const hasDrawnBlush = Boolean(this.currentPoseId && this.currentPoseId.startsWith("blush_"));
 
-      if (emo === "shy") {
+      if (emo === "shy" || emo === "blush_avert" || emo === "blush_red" || emo === "blush_bashful" || emo === "blush_embarrassed") {
         const pulse = 0.85 + Math.sin(t * 4.5) * 0.15;
-        this._drawCheekBlush(ctx, lcx, cy, rcx, cy, drawW, pulse, true);
-        // Subtle warm nose-bridge blush tint
-        const nb = ctx.createRadialGradient(fcx, cy + drawH * 0.004, 1, fcx, cy + drawH * 0.004, drawW * 0.055);
-        nb.addColorStop(0, `rgba(255, 110, 145, ${0.22 * pulse})`);
-        nb.addColorStop(1, "rgba(255, 110, 145, 0)");
-        ctx.fillStyle = nb;
-        ctx.beginPath();
-        ctx.arc(fcx, cy + drawH * 0.004, drawW * 0.055, 0, Math.PI * 2);
-        ctx.fill();
-        // Tiny shy sweat drop
-        const slide = (t * 0.5) % 1;
-        this._drawSweatDrop(ctx, urx - drawW * 0.018, ury + drawH * 0.048 + slide * drawH * 0.015, drawW * 0.014, 0.82);
-      } else if (emo === "angry") {
-        // Forehead crimson-dark shade
-        const fg = ctx.createLinearGradient(fcx, fcy - drawH * 0.11, fcx, fcy - drawH * 0.01);
-        fg.addColorStop(0, "rgba(180, 20, 38, 0.34)");
-        fg.addColorStop(1, "rgba(180, 20, 38, 0)");
-        ctx.fillStyle = fg;
-        ctx.beginPath();
-        ctx.ellipse(fcx, fcy - drawH * 0.055, drawW * 0.088, drawH * 0.052, 0, 0, Math.PI * 2);
-        ctx.fill();
-        // Flushed cheeks
-        this._drawCheekBlush(ctx, lcx, cy, rcx, cy, drawW, 0.72, false);
-        // Pulsing ikari vein mark
-        this._drawAngerVein(ctx, urx, ury, drawW * 0.032, t);
-        // 2 tiny rising comic steam puffs
+        if (!hasDrawnBlush) {
+          this._drawCheekBlush(ctx, lcx, cy, rcx, cy, drawW, pulse, true);
+          const nb = ctx.createRadialGradient(fcx, cy + drawH * 0.004, 1, fcx, cy + drawH * 0.004, drawW * 0.055);
+          nb.addColorStop(0, `rgba(255, 110, 145, ${0.22 * pulse})`);
+          nb.addColorStop(1, "rgba(255, 110, 145, 0)");
+          ctx.fillStyle = nb;
+          ctx.beginPath();
+          ctx.arc(fcx, cy + drawH * 0.004, drawW * 0.055, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        if (emo === "blush_bashful") {
+          this._drawSparkle(ctx, urx + drawW * 0.025, ury, drawW * (0.02 + Math.sin(t * 5) * 0.005), "#ff9ec4", 0.9);
+          this._drawHeart(ctx, ulx - drawW * 0.01, uly + drawH * 0.01, drawW * 0.022, "#ff8fab", 0.85);
+        } else if (emo === "blush_red" || emo === "shy") {
+          const slide = (t * 0.5) % 1;
+          this._drawSweatDrop(ctx, urx - drawW * 0.018, ury + drawH * 0.048 + slide * drawH * 0.015, drawW * 0.014, 0.86);
+        }
+        if (emo === "blush_embarrassed") {
+          ctx.strokeStyle = "rgba(112, 138, 210, 0.52)";
+          ctx.lineWidth = Math.max(1.5, drawW * 0.0045);
+          ctx.lineCap = "round";
+          [ulx + drawW * 0.01, urx + drawW * 0.025].forEach((lx, i) => {
+            const drift = ((t * 0.3 + i * 0.4) % 1) * drawH * 0.02;
+            ctx.beginPath();
+            ctx.moveTo(lx, ury - drawH * 0.02 + drift);
+            ctx.lineTo(lx, ury + drawH * 0.04 + drift);
+            ctx.stroke();
+          });
+        }
+      } else if (emo === "blush_nervous") {
+        if (!hasDrawnBlush) {
+          this._drawCheekBlush(ctx, lcx, cy, rcx, cy, drawW, 0.95, true);
+        }
+        for (let i = 0; i < 2; i++) {
+          const slide = (t * 0.85 + i * 0.45) % 1;
+          this._drawSweatDrop(
+            ctx,
+            (i === 0 ? urx - drawW * 0.01 : ulx + drawW * 0.03),
+            (i === 0 ? ury + drawH * 0.035 : uly + drawH * 0.05) + slide * drawH * 0.025,
+            drawW * (i === 0 ? 0.018 : 0.014),
+            0.92
+          );
+        }
+      } else if (emo === "angry" || emo === "blush_counter" || emo === "blush_curt") {
+        if (!hasDrawnBlush) {
+          const fg = ctx.createLinearGradient(fcx, fcy - drawH * 0.11, fcx, fcy - drawH * 0.01);
+          fg.addColorStop(0, "rgba(180, 20, 38, 0.34)");
+          fg.addColorStop(1, "rgba(180, 20, 38, 0)");
+          ctx.fillStyle = fg;
+          ctx.beginPath();
+          ctx.ellipse(fcx, fcy - drawH * 0.055, drawW * 0.088, drawH * 0.052, 0, 0, Math.PI * 2);
+          ctx.fill();
+          this._drawCheekBlush(ctx, lcx, cy, rcx, cy, drawW, 0.72, false);
+        }
+        if (emo !== "blush_curt") {
+          this._drawAngerVein(ctx, urx, ury, drawW * 0.032, t);
+        }
         for (let i = 0; i < 2; i++) {
           const p = (t * 1.15 + i * 0.5) % 1;
           const sx = (i === 0 ? ulx : urx + drawW * 0.032) + Math.sin(p * 6 + i) * drawW * 0.008;
@@ -869,7 +933,9 @@
           ctx.restore();
         }
       } else if (emo === "love") {
-        this._drawCheekBlush(ctx, lcx, cy, rcx, cy, drawW, 0.92, true);
+        if (!hasDrawnBlush) {
+          this._drawCheekBlush(ctx, lcx, cy, rcx, cy, drawW, 0.92, true);
+        }
         const colors = ["#ff5c8a", "#ff8fab", "#f43f5e", "#ffb3c6", "#ff4d7d"];
         for (let i = 0; i < 5; i++) {
           const p = (t * 0.48 + i * 0.2) % 1;
@@ -881,19 +947,25 @@
           this._drawHeart(ctx, hx, hy, drawW * (0.024 + (i % 2) * 0.01), colors[i], ha * 0.92);
         }
       } else if (emo === "wink") {
-        this._drawCheekBlush(ctx, lcx, cy, rcx, cy, drawW, 0.65, false);
+        if (!hasDrawnBlush) {
+          this._drawCheekBlush(ctx, lcx, cy, rcx, cy, drawW, 0.65, false);
+        }
         const beat = 1 + Math.sin(t * 5.5) * 0.12;
         this._drawHeart(ctx, urx + drawW * 0.018, ury - drawH * 0.015, drawW * 0.034 * beat, "#ff6b9d", 0.95);
         this._drawSparkle(ctx, ulx - drawW * 0.01, uly + drawH * 0.01, drawW * (0.022 + Math.sin(t * 7) * 0.006), "#ffe28a", 0.95);
         this._drawSparkle(ctx, urx + drawW * 0.055, ury + drawH * 0.03, drawW * (0.018 + Math.cos(t * 6) * 0.005), "#ff9ec4", 0.9);
       } else if (emo === "sultry") {
-        this._drawCheekBlush(ctx, lcx, cy, rcx, cy, drawW, 0.58, false);
+        if (!hasDrawnBlush) {
+          this._drawCheekBlush(ctx, lcx, cy, rcx, cy, drawW, 0.58, false);
+        }
         const p = (t * 0.32) % 1;
         this._drawHeart(ctx, urx + drawW * 0.02, ury - p * drawH * 0.09, drawW * 0.026, "#e11d48", (1 - p) * 0.85);
         this._drawSparkle(ctx, ulx, uly + drawH * 0.02, drawW * (0.02 + Math.sin(t * 3.5) * 0.006), "#f6c8a8", 0.88);
         this._drawSparkle(ctx, urx + drawW * 0.045, ury + drawH * 0.05, drawW * (0.016 + Math.cos(t * 3.0) * 0.005), "#f9a8d4", 0.82);
-      } else if (emo === "happy") {
-        this._drawCheekBlush(ctx, lcx, cy, rcx, cy, drawW, 0.52, false);
+      } else if (emo === "happy" || emo === "blush_happy") {
+        if (!hasDrawnBlush) {
+          this._drawCheekBlush(ctx, lcx, cy, rcx, cy, drawW, 0.52, false);
+        }
         const pts = [
           [ulx - drawW * 0.01, uly + drawH * 0.01, 0.026, "#ffe066", 0],
           [urx + drawW * 0.02, ury - drawH * 0.01, 0.028, "#ff99c8", 1.5],
@@ -910,7 +982,7 @@
           const ny = (i === 0 ? ury : uly) - p * drawH * 0.11;
           this._drawMusicNote(ctx, nx, ny, drawW * 0.03, i === 0 ? "#ff8fab" : "#ffd166", (1 - p) * 0.9);
         }
-      } else if (emo === "surprised") {
+      } else if (emo === "surprised" || emo === "blush_surprised") {
         // Sharp radial shock burst at upper-right
         const burst = 0.85 + Math.sin(t * 14) * 0.15;
         ctx.save();

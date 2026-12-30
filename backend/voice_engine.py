@@ -18,6 +18,31 @@ import httpx
 BACKEND_DIR = Path(__file__).resolve().parent
 VOICE_PROFILE_PATH = BACKEND_DIR / "voice_profile.json"
 
+_tts_http_clients: Dict[int, httpx.AsyncClient] = {}
+
+
+def _get_tts_http_client() -> httpx.AsyncClient:
+    loop_id = id(asyncio.get_running_loop())
+    client = _tts_http_clients.get(loop_id)
+    if client is None or client.is_closed:
+        client = httpx.AsyncClient(
+            timeout=httpx.Timeout(30.0, connect=8.0),
+            limits=httpx.Limits(max_keepalive_connections=12, max_connections=24, keepalive_expiry=60.0),
+        )
+        _tts_http_clients[loop_id] = client
+    return client
+
+
+async def close_tts_http_clients() -> None:
+    clients = list(_tts_http_clients.values())
+    _tts_http_clients.clear()
+    for client in clients:
+        try:
+            if not client.is_closed:
+                await client.aclose()
+        except Exception:
+            pass
+
 AKENO_PHONETIC_VARIANTS = ("akeno", "akino", "akenu", "akena", "aquino", "akno", "keno")
 GREETING_PREFIXES = ("hey", "hai", "hei", "halo", "hello", "ok", "oke", "okay", "permisi")
 
@@ -46,6 +71,15 @@ EMOTION_MODULATION: Dict[str, Tuple[int, int]] = {
     "angry": (+5, +3),
     "love": (-4, +1),
     "sad": (-6, -3),
+    "blush_avert": (-3, +1),
+    "blush_red": (+2, +2),
+    "blush_curt": (+2, +1),
+    "blush_bashful": (-2, +2),
+    "blush_surprised": (+4, +3),
+    "blush_embarrassed": (-4, 0),
+    "blush_happy": (-1, +2),
+    "blush_nervous": (+5, +3),
+    "blush_counter": (+6, +4),
 }
 
 _EN_STOPWORDS = {
@@ -286,6 +320,29 @@ def _split_expressive_clauses(text: str) -> List[str]:
             if sp and _has_speakable_chars(sp):
                 clauses.append(sp)
 
+    # Split long single-sentence clauses on commas (Japanese `、` or Latin `, `) for melodic anime cadence
+    if len(clauses) == 1 and len(clauses[0]) > 22:
+        c0 = clauses[0]
+        raw_parts = [re.sub(r"^[\s,\.…~、]+", "", cp.strip()) for cp in re.split(r"(?<=[、])\s*|(?<=,)\s+", c0)]
+        raw_parts = [cp for cp in raw_parts if cp and _has_speakable_chars(cp)]
+        # Merge tiny stutter fragments (e.g. "べ、" or "I,") into the next clause so delivery stays natural
+        merged_parts: List[str] = []
+        buf = ""
+        for cp in raw_parts:
+            piece = (buf + cp) if buf else cp
+            if len(piece.rstrip("、, ")) <= 3 and cp is not raw_parts[-1]:
+                buf = piece
+            else:
+                merged_parts.append(piece)
+                buf = ""
+        if buf:
+            if merged_parts:
+                merged_parts[-1] += buf
+            else:
+                merged_parts.append(buf)
+        if len(merged_parts) > 1:
+            clauses = merged_parts
+
     # Cap to max 3 clauses so Edge-TTS never throttles concurrent WebSockets
     if len(clauses) > 3:
         clauses = clauses[:2] + [" ".join(clauses[2:])]
@@ -314,39 +371,44 @@ def _clause_prosody(
     pause_ms = 160
 
     if _TSUNDERE_HUFF_RE.match(c_strip):
-        rate_adj += 4
-        pitch_adj += 5
-        pause_ms = 180
+        rate_adj += 5
+        pitch_adj += 10
+        pause_ms = 175
     elif _OPENER_RE.match(c_strip):
-        rate_adj -= 6
-        pitch_adj -= 3
+        rate_adj -= 7
+        pitch_adj -= 2
         pause_ms = 210
     elif c_strip.endswith(("?", "？")):
         rate_adj += 2
-        pitch_adj += 6
+        pitch_adj += 11
         pause_ms = 220
     elif c_strip.endswith(("!", "！")):
-        rate_adj += 3
-        pitch_adj += 5
-        pause_ms = 200
+        rate_adj += 4
+        pitch_adj += 9
+        pause_ms = 195
     elif c_strip.endswith(("...", "…")):
-        rate_adj -= 4
-        pitch_adj -= 2
-        pause_ms = 230
+        rate_adj -= 5
+        pitch_adj -= 4
+        pause_ms = 240
     elif total > 1:
-        # Subtle conversational alternation so multi-sentence statements feel alive
-        pitch_adj += 1 if (idx % 2 == 0) else -1
-        pause_ms = 160
+        # Lively anime rise-and-fall cadence across multi-clause statements
+        if idx % 2 == 0:
+            pitch_adj += 4
+            rate_adj += 1
+        else:
+            pitch_adj -= 3
+            rate_adj -= 2
+        pause_ms = 170
 
     if idx == total - 1:
         pause_ms = 0
 
     if rvc_mode:
-        r_str = f"{max(-20, min(14, rate_adj)):+d}%"
-        p_str = f"{max(-12, min(12, pitch_adj)):+d}Hz"
+        r_str = f"{max(-22, min(18, rate_adj)):+d}%"
+        p_str = f"{max(-18, min(22, pitch_adj)):+d}Hz"
     else:
         r_str = f"{max(-28, min(18, rate_adj)):+d}%"
-        p_str = f"{max(-18, min(14, pitch_adj)):+d}Hz"
+        p_str = f"{max(-20, min(24, pitch_adj)):+d}Hz"
     return r_str, p_str, pause_ms
 
 
@@ -494,8 +556,10 @@ def _ensure_mp3_bytes(audio_bytes: bytes) -> bytes:
                 "pipe:0",
                 "-c:a",
                 "libmp3lame",
-                "-b:a",
-                "192k",
+                "-q:a",
+                "4",
+                "-compression_level",
+                "5",
                 "-f",
                 "mp3",
                 "pipe:1",
@@ -529,39 +593,40 @@ async def list_ninerouter_tts_models(base_url: str, api_key: str = "") -> Dict[s
             models.append(s)
 
     try:
-        async with httpx.AsyncClient(timeout=8.0) as client:
-            resp = await client.get(f"{base}/models/tts", headers=headers)
-            if resp.status_code != 200:
-                return {
-                    "ok": False,
-                    "running": True,
-                    "url": base,
-                    "models": [],
-                    "error": f"HTTP {resp.status_code} dari {base}/models/tts",
-                }
-            data = resp.json().get("data", []) or []
-            raw_ids = [str(item.get("id", "")).strip() for item in data if isinstance(item, dict)]
-            # Prefer gemini/gemini-3.1-flash-tts-preview first if available
-            preferred = "gemini/gemini-3.1-flash-tts-preview"
-            if preferred in raw_ids:
-                _add(preferred)
-            for rid in raw_ids:
-                _add(rid)
+        client = _get_tts_http_client()
+        resp = await client.get(f"{base}/models/tts", headers=headers, timeout=8.0)
+        if resp.status_code != 200:
+            return {
+                "ok": False,
+                "running": True,
+                "url": base,
+                "models": [],
+                "error": f"HTTP {resp.status_code} dari {base}/models/tts",
+            }
+        data = resp.json().get("data", []) or []
+        raw_ids = [str(item.get("id", "")).strip() for item in data if isinstance(item, dict)]
+        # Prefer gemini/gemini-3.1-flash-tts-preview first if available
+        preferred = "gemini/gemini-3.1-flash-tts-preview"
+        if preferred in raw_ids:
+            _add(preferred)
+        for rid in raw_ids:
+            _add(rid)
 
-            for provider in ("elevenlabs", "deepgram", "inworld"):
-                try:
-                    vr = await client.get(
-                        f"{base}/audio/voices",
-                        params={"provider": provider},
-                        headers=headers,
-                    )
-                    if vr.status_code == 200:
-                        vdata = vr.json().get("data", []) or []
-                        for item in vdata:
-                            if isinstance(item, dict) and item.get("model"):
-                                _add(str(item["model"]))
-                except Exception:
-                    continue
+        for provider in ("elevenlabs", "deepgram", "inworld"):
+            try:
+                vr = await client.get(
+                    f"{base}/audio/voices",
+                    params={"provider": provider},
+                    headers=headers,
+                    timeout=8.0,
+                )
+                if vr.status_code == 200:
+                    vdata = vr.json().get("data", []) or []
+                    for item in vdata:
+                        if isinstance(item, dict) and item.get("model"):
+                            _add(str(item["model"]))
+            except Exception:
+                continue
     except Exception as exc:
         return {
             "ok": False,
@@ -594,12 +659,13 @@ async def synthesize_ninerouter_tts(
     if (api_key or "").strip():
         headers["Authorization"] = f"Bearer {api_key.strip()}"
 
-    async with httpx.AsyncClient(timeout=timeout) as client:
-        resp = await client.post(
-            f"{base}/audio/speech",
-            headers=headers,
-            json={"model": m, "input": text},
-        )
+    client = _get_tts_http_client()
+    resp = await client.post(
+        f"{base}/audio/speech",
+        headers=headers,
+        json={"model": m, "input": text},
+        timeout=timeout,
+    )
     if resp.status_code != 200:
         raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:160]}")
 

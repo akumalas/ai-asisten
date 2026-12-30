@@ -9,7 +9,7 @@ from typing import Any, Dict
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -21,8 +21,9 @@ from config_manager import (
     load_history,
     save_config,
 )
-from desktop_tools import discover_windows_apps
+from desktop_tools import discover_windows_apps, run_terminal_command
 from llm_engine import (
+    close_http_clients,
     generate_chat_reply,
     generate_vision_reply,
     generate_voice_reply,
@@ -38,17 +39,17 @@ from long_term_memory import (
     update_profile,
 )
 from voice_engine import (
+    close_tts_http_clients,
     detect_wake_word,
     list_ninerouter_tts_models,
     load_voice_profile,
     synthesize_speech,
     transcribe_audio_fast,
 )
+from telegram_bridge import TelegramBridge
 
 ROOT = Path(__file__).resolve().parent.parent
 SPRITES_DIR = ROOT / "assets" / "sprites"
-MODEL3D_DIR = ROOT / "assets" / "model3d"
-THREE_DIR = ROOT / "desktop" / "node_modules" / "three"
 RENDERER_DIR = ROOT / "desktop" / "renderer"
 
 app = FastAPI(title="Akeno VTuber AI Assistant API", version="2.0.0")
@@ -62,18 +63,16 @@ app.add_middleware(
 
 if SPRITES_DIR.exists():
     app.mount("/sprites", StaticFiles(directory=str(SPRITES_DIR)), name="sprites")
-if MODEL3D_DIR.exists():
-    app.mount("/model3d", StaticFiles(directory=str(MODEL3D_DIR)), name="model3d")
-if THREE_DIR.exists():
-    app.mount("/vendor/three", StaticFiles(directory=str(THREE_DIR)), name="three")
 
 
 class ChatRequest(BaseModel):
     message: str
+    defer_tts: bool = False
 
 
 class VisionRequest(BaseModel):
     message: str = ""
+    defer_tts: bool = False
 
 
 class TTSRequest(BaseModel):
@@ -107,6 +106,129 @@ class PianoPlayRequest(BaseModel):
     auto_focus: bool = True
 
 
+class TerminalRunRequest(BaseModel):
+    command: str
+    shell: str = "powershell"
+    cwd: str = ""
+    timeout_sec: int = 30
+    visible: bool = False
+
+
+_desktop_event_queues: set[asyncio.Queue[str]] = set()
+_rvc_idle_watchdog_task: asyncio.Task | None = None
+
+
+async def broadcast_desktop_event(event_type: str, payload: Dict[str, Any]) -> None:
+    msg = f"event: {event_type}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
+    dead: list[asyncio.Queue[str]] = []
+    for q in list(_desktop_event_queues):
+        try:
+            q.put_nowait(msg)
+        except Exception:
+            dead.append(q)
+    for q in dead:
+        _desktop_event_queues.discard(q)
+
+
+telegram_bridge = TelegramBridge(
+    broadcast_event=broadcast_desktop_event,
+    tts_fn=lambda text, cfg, emotion="neutral", speech_lang="auto": _maybe_tts(
+        text, cfg, emotion=emotion, speech_lang=speech_lang
+    ),
+    get_desktop_client_count=lambda: len(_desktop_event_queues),
+)
+
+
+async def _prewarm_rvc_background(model_name: str) -> None:
+    try:
+        from rvc_engine import get_rvc_converter
+
+        conv = get_rvc_converter(model_name or "akeno")
+        elapsed = await asyncio.to_thread(conv.prewarm)
+        print(f"[RVC_PREWARM] Ready ({conv.device}) in {elapsed:.2f}s", file=sys.stderr, flush=True)
+    except Exception as exc:
+        print(f"[RVC_PREWARM_SKIP] {type(exc).__name__}: {str(exc)[:160]}", file=sys.stderr, flush=True)
+
+
+async def _rvc_idle_watchdog() -> None:
+    try:
+        while True:
+            await asyncio.sleep(30.0)
+            if "rvc_engine" not in sys.modules:
+                continue
+            try:
+                idle_sec = int(load_config().get("rvc_idle_unload_sec", 180) or 0)
+                if idle_sec > 0:
+                    from rvc_engine import unload_rvc_if_idle
+
+                    unloaded = await asyncio.to_thread(unload_rvc_if_idle, idle_sec)
+                    if unloaded:
+                        print(f"[RVC_IDLE_UNLOAD] Freed RAM/VRAM after {idle_sec}s idle", file=sys.stderr, flush=True)
+            except Exception:
+                pass
+    except asyncio.CancelledError:
+        pass
+
+
+@app.on_event("startup")
+async def _on_startup() -> None:
+    global _rvc_idle_watchdog_task
+    await telegram_bridge.sync_with_config()
+    cfg = load_config()
+    if (
+        bool(cfg.get("tts_enabled", True))
+        and bool(cfg.get("rvc_enabled", True))
+        and bool(cfg.get("rvc_prewarm_on_startup", False))
+    ):
+        asyncio.create_task(_prewarm_rvc_background(str(cfg.get("rvc_model_name", "akeno"))))
+    _rvc_idle_watchdog_task = asyncio.create_task(_rvc_idle_watchdog())
+
+
+@app.on_event("shutdown")
+async def _on_shutdown() -> None:
+    global _rvc_idle_watchdog_task
+    if _rvc_idle_watchdog_task is not None:
+        _rvc_idle_watchdog_task.cancel()
+        try:
+            await _rvc_idle_watchdog_task
+        except asyncio.CancelledError:
+            pass
+        _rvc_idle_watchdog_task = None
+    await telegram_bridge.stop()
+    await close_http_clients()
+    await close_tts_http_clients()
+
+
+@app.get("/api/events")
+async def api_events() -> StreamingResponse:
+    q: asyncio.Queue[str] = asyncio.Queue(maxsize=32)
+    _desktop_event_queues.add(q)
+
+    async def event_stream():
+        try:
+            yield "event: connected\ndata: {\"ok\": true}\n\n"
+            while True:
+                try:
+                    item = await asyncio.wait_for(q.get(), timeout=20.0)
+                    yield item
+                except asyncio.TimeoutError:
+                    yield ": keepalive\n\n"
+        except asyncio.CancelledError:
+            pass
+        finally:
+            _desktop_event_queues.discard(q)
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
 @app.get("/api/health")
 async def health() -> Dict[str, Any]:
     cfg = load_config()
@@ -116,6 +238,7 @@ async def health() -> Dict[str, Any]:
         "provider": cfg.get("provider", "gemini"),
         "tts_enabled": bool(cfg.get("tts_enabled", True)),
         "sprites_available": (SPRITES_DIR / "sprites.json").exists(),
+        "telegram_connected": bool(telegram_bridge.connected),
     }
 
 
@@ -126,7 +249,25 @@ async def api_get_config() -> Dict[str, Any]:
 
 @app.post("/api/config")
 async def api_save_config(payload: Dict[str, Any]) -> Dict[str, Any]:
-    return save_config(payload)
+    saved = save_config(payload)
+    await telegram_bridge.sync_with_config()
+    return saved
+
+
+@app.get("/api/telegram/status")
+async def api_telegram_status() -> Dict[str, Any]:
+    return {"ok": True, **telegram_bridge.status()}
+
+
+@app.post("/api/telegram/test")
+async def api_telegram_test(payload: Dict[str, Any] | None = None) -> Dict[str, Any]:
+    typed_token = str((payload or {}).get("token", "") or "").strip()
+    return await telegram_bridge.send_test_ping(typed_token)
+
+
+@app.post("/api/telegram/pairing-code")
+async def api_telegram_pairing_code() -> Dict[str, Any]:
+    return {"ok": True, "pairing_code": telegram_bridge.regenerate_pairing_code()}
 
 
 @app.get("/api/ollama/models")
@@ -345,7 +486,13 @@ async def api_chat(req: ChatRequest) -> Dict[str, Any]:
     append_history("user", message, "neutral")
     append_history("assistant", reply, emotion, actions)
 
-    audio_b64 = await _maybe_tts(speech_text, cfg, emotion=emotion, speech_lang=speech_lang)
+    wants_tts = bool(cfg.get("tts_enabled", True)) and bool(speech_text.strip())
+    if req.defer_tts or not wants_tts:
+        audio_b64 = ""
+        tts_pending = bool(req.defer_tts and wants_tts)
+    else:
+        audio_b64 = await _maybe_tts(speech_text, cfg, emotion=emotion, speech_lang=speech_lang)
+        tts_pending = False
     return {
         "reply": reply,
         "speech_text": speech_text,
@@ -353,12 +500,16 @@ async def api_chat(req: ChatRequest) -> Dict[str, Any]:
         "emotion": emotion,
         "actions": actions,
         "audio_base64": audio_b64,
+        "tts_pending": tts_pending,
         "provider_used": result.get("provider_used", ""),
     }
 
 
 @app.post("/api/voice-chat")
-async def api_voice_chat(audio: UploadFile = File(...)) -> Dict[str, Any]:
+async def api_voice_chat(
+    audio: UploadFile = File(...),
+    defer_tts: bool = Form(False),
+) -> Dict[str, Any]:
     audio_bytes = await audio.read()
     if not audio_bytes:
         raise HTTPException(status_code=400, detail="File audio kosong.")
@@ -378,7 +529,13 @@ async def api_voice_chat(audio: UploadFile = File(...)) -> Dict[str, Any]:
         append_history("user", transcript, "neutral")
         append_history("assistant", reply, emotion, actions)
 
-    audio_b64 = await _maybe_tts(speech_text, cfg, emotion=emotion, speech_lang=speech_lang)
+    wants_tts = bool(cfg.get("tts_enabled", True)) and bool(speech_text.strip())
+    if defer_tts or not wants_tts:
+        audio_b64 = ""
+        tts_pending = bool(defer_tts and wants_tts)
+    else:
+        audio_b64 = await _maybe_tts(speech_text, cfg, emotion=emotion, speech_lang=speech_lang)
+        tts_pending = False
     return {
         "transcript": transcript,
         "reply": reply,
@@ -387,6 +544,7 @@ async def api_voice_chat(audio: UploadFile = File(...)) -> Dict[str, Any]:
         "emotion": emotion,
         "actions": actions,
         "audio_base64": audio_b64,
+        "tts_pending": tts_pending,
         "provider_used": result.get("provider_used", ""),
     }
 
@@ -407,7 +565,13 @@ async def api_vision_chat(req: VisionRequest) -> Dict[str, Any]:
     append_history("user", f"[Layar] {user_msg}", "neutral")
     append_history("assistant", reply, emotion, actions)
 
-    audio_b64 = await _maybe_tts(speech_text, cfg, emotion=emotion, speech_lang=speech_lang)
+    wants_tts = bool(cfg.get("tts_enabled", True)) and bool(speech_text.strip())
+    if req.defer_tts or not wants_tts:
+        audio_b64 = ""
+        tts_pending = bool(req.defer_tts and wants_tts)
+    else:
+        audio_b64 = await _maybe_tts(speech_text, cfg, emotion=emotion, speech_lang=speech_lang)
+        tts_pending = False
     return {
         "reply": reply,
         "speech_text": speech_text,
@@ -415,6 +579,7 @@ async def api_vision_chat(req: VisionRequest) -> Dict[str, Any]:
         "emotion": emotion,
         "actions": actions,
         "audio_base64": audio_b64,
+        "tts_pending": tts_pending,
         "provider_used": result.get("provider_used", ""),
         "screenshot_size": result.get("screenshot_size", ""),
     }
@@ -517,9 +682,18 @@ async def api_rvc_status() -> Dict[str, Any]:
     try:
         from rvc_engine import get_rvc_status
 
-        return get_rvc_status(str(cfg.get("rvc_model_name", "akeno")))
+        st = get_rvc_status(str(cfg.get("rvc_model_name", "akeno")))
+        st["idle_unload_sec"] = int(cfg.get("rvc_idle_unload_sec", 180) or 0)
+        return st
     except Exception as exc:
         return {"ok": False, "loaded": False, "cuda_available": False, "last_error": str(exc)[:200]}
+
+
+@app.post("/api/rvc/unload")
+async def api_rvc_unload() -> Dict[str, Any]:
+    from rvc_engine import unload_rvc_now
+
+    return await asyncio.to_thread(unload_rvc_now)
 
 
 @app.get("/api/piano/songs")
@@ -581,6 +755,26 @@ async def api_piano_stop() -> Dict[str, Any]:
     from roblox_piano import get_piano_player
 
     return get_piano_player().stop()
+
+
+@app.post("/api/terminal/run")
+async def api_terminal_run(req: TerminalRunRequest) -> Dict[str, Any]:
+    cfg = load_config()
+    if not bool(cfg.get("allow_terminal_access", True)):
+        raise HTTPException(
+            status_code=403,
+            detail="Izin akses terminal sedang dimatikan di Pengaturan → Sistem.",
+        )
+    res = await asyncio.to_thread(
+        run_terminal_command,
+        req.command,
+        shell=req.shell,
+        cwd=req.cwd,
+        timeout_sec=req.timeout_sec,
+        visible=req.visible,
+        allow_terminal_access=True,
+    )
+    return res
 
 
 @app.post("/api/tts")

@@ -116,6 +116,7 @@ function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       backgroundThrottling: false,
+      spellcheck: false,
     },
   });
 
@@ -128,6 +129,13 @@ function createWindow() {
   mainWindow.on("page-title-updated", (e) => e.preventDefault());
   mainWindow.setAlwaysOnTop(alwaysOnTop, "floating");
   mainWindow.loadFile(path.join(__dirname, "renderer", "index.html"));
+
+  mainWindow.on("hide", () => {
+    try { mainWindow?.webContents?.setBackgroundThrottling(true); } catch (_) {}
+  });
+  mainWindow.on("show", () => {
+    try { mainWindow?.webContents?.setBackgroundThrottling(false); } catch (_) {}
+  });
 
   mainWindow.on("close", (e) => {
     if (!isQuitting) {
@@ -276,6 +284,13 @@ ipcMain.on("minimize-window", () => {
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.hide();
 });
 
+ipcMain.on("show-window", () => {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.show();
+    mainWindow.focus();
+  }
+});
+
 ipcMain.on("quit-app", () => {
   isQuitting = true;
   app.quit();
@@ -286,6 +301,9 @@ if (!gotLock) {
   app.quit();
 } else {
   app.commandLine.appendSwitch("autoplay-policy", "no-user-gesture-required");
+  app.commandLine.appendSwitch("js-flags", "--max-old-space-size=192");
+  app.commandLine.appendSwitch("disable-http-cache");
+  app.commandLine.appendSwitch("disable-features", "Spellcheck,AutofillServerCommunication,MediaRouter");
 
   app.on("second-instance", () => {
     if (mainWindow) {

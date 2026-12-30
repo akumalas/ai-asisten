@@ -40,18 +40,26 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "rvc_model_name": "akeno",
     "rvc_pitch_shift": 0,
     "rvc_index_rate": 0.20,
+    "rvc_idle_unload_sec": 180,
+    "rvc_prewarm_on_startup": False,
     "allow_app_launch": True,
     "allow_system_control": True,
     "allow_screen_vision": True,
+    "allow_terminal_access": True,
     "wake_word_enabled": False,
     "wake_word_phrases": "akeno, hey akeno, hai akeno, halo akeno",
     "character_scale": 1.0,
-    "avatar_mode": "3d_glb",
+    "avatar_mode": "2d",
     "always_on_top": True,
     "clean_mode": False,
+    "telegram_enabled": False,
+    "telegram_bot_token": "",
+    "telegram_allowed_chat_ids": "",
+    "telegram_speak_on_laptop": True,
+    "telegram_auto_wake_ui": True,
 }
 
-SECRET_KEYS = ("gemini_api_key", "openai_api_key", "ninerouter_api_key")
+SECRET_KEYS = ("gemini_api_key", "openai_api_key", "ninerouter_api_key", "telegram_bot_token")
 
 
 def _mask_secret(value: str) -> str:
@@ -82,6 +90,9 @@ def load_config() -> Dict[str, Any]:
                     deprecated_gemini = ("", "gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash")
                     if str(cfg.get("gemini_model", "")).strip().lower() in deprecated_gemini:
                         cfg["gemini_model"] = "gemini-3.8-flash"
+                        migrated = True
+                    if str(cfg.get("avatar_mode", "")).strip().lower() != "2d":
+                        cfg["avatar_mode"] = "2d"
                         migrated = True
                     if migrated:
                         try:
@@ -124,6 +135,9 @@ def save_config(updates: Dict[str, Any]) -> Dict[str, Any]:
                     if str(cfg.get("gemini_model", "")).strip().lower() in deprecated_gemini:
                         cfg["gemini_model"] = "gemini-3.8-flash"
                         migrated = True
+                    if str(cfg.get("avatar_mode", "")).strip().lower() != "2d":
+                        cfg["avatar_mode"] = "2d"
+                        migrated = True
                     if migrated:
                         try:
                             CONFIG_PATH.write_text(json.dumps(cfg, indent=2, ensure_ascii=False), encoding="utf-8")
@@ -149,6 +163,8 @@ def save_config(updates: Dict[str, Any]) -> Dict[str, Any]:
             cfg["gemini_api_key"] = ""
         if updates.get("clear_openai_api_key"):
             cfg["openai_api_key"] = ""
+        if updates.get("clear_telegram_bot_token"):
+            cfg["telegram_bot_token"] = ""
 
         CONFIG_PATH.write_text(json.dumps(cfg, indent=2, ensure_ascii=False), encoding="utf-8")
     return get_public_config()

@@ -31,6 +31,15 @@ POSE_METADATA: Dict[str, Dict[str, str]] = {
     "action_launch": {"label": "Menjalankan Aksi", "emotion": "action", "category": "motion"},
     "surprised": {"label": "Terkejut", "emotion": "surprised", "category": "motion"},
     "listening": {"label": "Mendengarkan", "emotion": "listening", "category": "motion"},
+    "blush_avert": {"label": "Melengos Malu", "emotion": "blush_avert", "category": "blush"},
+    "blush_red": {"label": "Merah Padam", "emotion": "blush_red", "category": "blush"},
+    "blush_curt": {"label": "Ketus (Hmph!)", "emotion": "blush_curt", "category": "blush"},
+    "blush_bashful": {"label": "Tersipu Manis", "emotion": "blush_bashful", "category": "blush"},
+    "blush_surprised": {"label": "Kaget Salting", "emotion": "blush_surprised", "category": "blush"},
+    "blush_embarrassed": {"label": "Malu Berat", "emotion": "blush_embarrassed", "category": "blush"},
+    "blush_happy": {"label": "Senang Merona", "emotion": "blush_happy", "category": "blush"},
+    "blush_nervous": {"label": "Panik Salting", "emotion": "blush_nervous", "category": "blush"},
+    "blush_counter": {"label": "Marah Tsundere", "emotion": "blush_counter", "category": "blush"},
 }
 
 
@@ -296,7 +305,14 @@ def main() -> int:
     preview_items: List[Tuple[str, Image.Image]] = []
 
     for name in ordered_names:
-        norm = normalize_to_canvas(keyed[name], base_scale)
+        # Normalize each blush_* sprite to the exact same visual height as idle_closed so poses never jump in size
+        if name.startswith("blush_"):
+            sp_bbox = get_bbox_alpha(keyed[name])
+            sp_h = max(1, sp_bbox[3] - sp_bbox[1])
+            sp_scale = (CANVAS_SIZE * TARGET_CHAR_HEIGHT_RATIO) / sp_h
+        else:
+            sp_scale = base_scale
+        norm = normalize_to_canvas(keyed[name], sp_scale)
         out_file = OUT_DIR / f"{name}.png"
         norm.save(out_file, "PNG")
         meta = POSE_METADATA.get(name, {"label": name, "emotion": "custom", "category": "custom"})

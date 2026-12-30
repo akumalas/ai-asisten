@@ -8,14 +8,6 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="styles.css" />
-  <script type="importmap">
-    {
-      "imports": {
-        "three": "http://127.0.0.1:8765/vendor/three/build/three.module.js",
-        "three/addons/": "http://127.0.0.1:8765/vendor/three/examples/jsm/"
-      }
-    }
-  </script>
 </head>
 <body>
   <div id="app" class="app-root">
@@ -258,8 +250,8 @@
               <label class="field">
                 <span class="field-label">Mesin Suara (TTS)</span>
                 <select id="cfg-tts-provider">
+                  <option value="edge">Edge-TTS Lokal — Prosodi Anime Dinamis (Rekomendasi)</option>
                   <option value="9router">9Router TTS — Gemini, ElevenLabs, OpenAI (/v1/audio/speech)</option>
-                  <option value="edge">Edge-TTS Lokal — Bawaan</option>
                 </select>
               </label>
               <div id="ninerouter-tts-group" class="field-stack hidden">
@@ -319,7 +311,22 @@
                 </div>
                 <input id="cfg-rvc-index" type="range" min="0" max="1" step="0.05" value="0.20" />
               </label>
+              <label class="field">
+                <span class="field-label">Mode Hemat RAM (Auto-Unload RVC Idle)</span>
+                <select id="cfg-rvc-idle-unload">
+                  <option value="0">Nonaktif (Tetap di RAM)</option>
+                  <option value="120">2 menit idle</option>
+                  <option value="180">3 menit idle (Rekomendasi)</option>
+                  <option value="300">5 menit idle</option>
+                  <option value="600">10 menit idle</option>
+                </select>
+              </label>
+              <label class="toggle-field">
+                <span>Pre-warm RVC saat aplikasi dibuka</span>
+                <input id="cfg-rvc-prewarm" type="checkbox" class="switch" />
+              </label>
               <div id="rvc-status-text" class="status-banner">Memeriksa status GPU &amp; model RVC...</div>
+              <button id="btn-rvc-unload" type="button" class="btn-subtle btn-full">Kosongkan RAM RVC Sekarang</button>
             </div>
 
             <details class="adv-drawer">
@@ -452,14 +459,6 @@
           <section id="tab-system" class="tab-panel">
             <div class="section-card">
               <span class="section-label">Tampilan &amp; Avatar</span>
-              <label class="field">
-                <span class="field-label">Mode Avatar</span>
-                <select id="cfg-avatar-mode">
-                  <option value="3d_glb">3D Half-Body (Dark Nun Gunslinger GLB)</option>
-                  <option value="3d">3D Rigged (Akeno FBX — 9 Ekspresi)</option>
-                  <option value="2d">2D Sprite (Nano Banana)</option>
-                </select>
-              </label>
               <label class="toggle-field">
                 <span>Selalu di atas aplikasi lain</span>
                 <input id="cfg-always-on-top" type="checkbox" class="switch" />
@@ -488,7 +487,41 @@
                   <span>Screen-Awareness (lihat layar)</span>
                   <input id="cfg-allow-vision" type="checkbox" class="switch" />
                 </label>
+                <label class="toggle-field">
+                  <span>Akses Terminal (PowerShell / CMD)</span>
+                  <input id="cfg-allow-terminal" type="checkbox" class="switch" />
+                </label>
               </div>
+            </div>
+
+            <div class="section-card">
+              <div class="card-head">
+                <span class="section-label">Telegram Remote Bridge</span>
+                <input id="cfg-telegram-enabled" type="checkbox" class="switch" aria-label="Aktifkan Telegram Bot" />
+              </div>
+              <label class="field">
+                <span class="field-label">Bot Token (@BotFather) <small id="telegram-token-status" class="key-status"></small></span>
+                <input id="cfg-telegram-token" class="mono-input" type="password" placeholder="123456:ABC... (kosongkan jika tidak diganti)" />
+              </label>
+              <label class="field">
+                <span class="field-label">Chat ID Pemilik (otomatis terisi saat /pair)</span>
+                <input id="cfg-telegram-chat-ids" class="mono-input" type="text" placeholder="Pisahkan koma bila lebih dari satu" />
+              </label>
+              <div class="toggle-list">
+                <label class="toggle-field">
+                  <span>Putar suara Akeno di speaker laptop</span>
+                  <input id="cfg-telegram-speak-laptop" type="checkbox" class="switch" />
+                </label>
+                <label class="toggle-field">
+                  <span>Munculkan avatar otomatis saat ada perintah</span>
+                  <input id="cfg-telegram-auto-wake" type="checkbox" class="switch" />
+                </label>
+              </div>
+              <div class="row-inline">
+                <button id="btn-telegram-test" type="button" class="btn-secondary btn-play-grow">Tes Koneksi</button>
+                <button id="btn-telegram-new-code" type="button" class="btn-subtle">Kode Pair Baru</button>
+              </div>
+              <div id="telegram-status-text" class="status-banner">Status: nonaktif. Buat bot di @BotFather lalu tempel token di atas.</div>
             </div>
 
             <details class="adv-drawer">
@@ -518,7 +551,6 @@
   </div>
 
   <script src="vtuber.js"></script>
-  <script type="module" src="vtuber3d.js"></script>
   <script src="wakeword.js"></script>
   <script src="app.js"></script>
 </body>

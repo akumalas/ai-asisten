@@ -427,9 +427,130 @@ def control_media_volume(action: str, allow_system_control: bool = True) -> Dict
         return {"ok": False, "error": msg}
 
 
+_DANGEROUS_TERMINAL_PATTERNS = [
+    re.compile(r"\bformat\s+[a-z]:", re.IGNORECASE),
+    re.compile(r"\bdiskpart\b", re.IGNORECASE),
+    re.compile(r"\bclear-disk\b", re.IGNORECASE),
+    re.compile(r"\brm\s+-[a-z]*r[a-z]*f?\s+/(?:\s|$|\*)", re.IGNORECASE),
+    re.compile(r"\b(?:rmdir|rd)\s+/s\s+/q\s+[a-z]:\\?(?:windows|users|program\s+files)?\s*$", re.IGNORECASE),
+    re.compile(r"\bdel\s+(?:/[a-z]\s+)*[a-z]:\\(?:windows|users|\*)", re.IGNORECASE),
+    re.compile(r"\bremove-item\b[^\n]*-recurse[^\n]*[a-z]:\\?(?:windows|users)?(?:\s|$|\"|')", re.IGNORECASE),
+    re.compile(r"\breg\s+delete\s+hklm\\system\b", re.IGNORECASE),
+    re.compile(r"\bbcdedit\s+/delete\b", re.IGNORECASE),
+    re.compile(r"\bcipher\s+/w:", re.IGNORECASE),
+]
+
+
+def _is_dangerous_command(command: str) -> bool:
+    return any(pat.search(command) for pat in _DANGEROUS_TERMINAL_PATTERNS)
+
+
+def run_terminal_command(
+    command: str,
+    shell: str = "powershell",
+    cwd: str = "",
+    timeout_sec: int = 30,
+    visible: bool = False,
+    allow_terminal_access: bool = True,
+) -> Dict[str, Any]:
+    """Execute a Windows PowerShell or CMD command with safety guardrails and logging."""
+    if not allow_terminal_access:
+        msg = "Izin akses terminal sedang dimatikan di Pengaturan → Sistem."
+        _log_action("run_terminal_command", {"command": command[:80]}, msg, False)
+        return {"ok": False, "error": msg}
+
+    cmd = (command or "").strip()
+    if not cmd:
+        return {"ok": False, "error": "Perintah terminal tidak boleh kosong."}
+
+    if _is_dangerous_command(cmd):
+        msg = "Perintah diblokir oleh pengaman karena berpotensi merusak sistem/disk secara fatal."
+        _log_action("run_terminal_command", {"command": cmd[:80]}, msg, False)
+        return {"ok": False, "error": msg}
+
+    sh = "cmd" if str(shell or "").strip().lower() in ("cmd", "command", "bat") else "powershell"
+    work_dir = Path.home()
+    if cwd and cwd.strip():
+        cand = Path(cwd.strip()).expanduser()
+        if cand.exists() and cand.is_dir():
+            work_dir = cand
+
+    if visible:
+        try:
+            args = (
+                ["cmd.exe", "/k", cmd]
+                if sh == "cmd"
+                else ["powershell.exe", "-NoExit", "-Command", cmd]
+            )
+            subprocess.Popen(
+                args,
+                cwd=str(work_dir),
+                creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0),
+            )
+            msg = f"Membuka terminal ({sh}): {cmd[:50]}"
+            _log_action("run_terminal_command", {"shell": sh, "cwd": str(work_dir), "command": cmd[:120], "visible": True}, msg, True)
+            return {
+                "ok": True,
+                "visible": True,
+                "shell": sh,
+                "cwd": str(work_dir),
+                "command": cmd,
+                "message": msg,
+            }
+        except Exception as exc:
+            msg = f"Gagal membuka terminal: {exc}"
+            _log_action("run_terminal_command", {"shell": sh, "command": cmd[:80]}, msg, False)
+            return {"ok": False, "error": msg}
+
+    try:
+        eff_timeout = max(1, min(120, int(timeout_sec)))
+    except Exception:
+        eff_timeout = 30
+
+    args = (
+        ["cmd.exe", "/c", cmd]
+        if sh == "cmd"
+        else ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", cmd]
+    )
+    try:
+        proc = subprocess.run(
+            args,
+            cwd=str(work_dir),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=eff_timeout,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        out = (proc.stdout or "").strip()[:4000]
+        err = (proc.stderr or "").strip()[:4000]
+        msg = f"Terminal ({sh}): {cmd[:55]} (exit {proc.returncode})"
+        _log_action("run_terminal_command", {"shell": sh, "cwd": str(work_dir), "command": cmd[:120], "exit_code": proc.returncode}, msg, proc.returncode == 0)
+        return {
+            "ok": proc.returncode == 0,
+            "exit_code": proc.returncode,
+            "shell": sh,
+            "cwd": str(work_dir),
+            "command": cmd,
+            "stdout": out,
+            "stderr": err,
+            "message": msg,
+        }
+    except subprocess.TimeoutExpired:
+        msg = f"Perintah terminal timeout setelah {eff_timeout} detik."
+        _log_action("run_terminal_command", {"shell": sh, "command": cmd[:120]}, msg, False)
+        return {"ok": False, "error": msg, "shell": sh, "command": cmd}
+    except Exception as exc:
+        msg = f"Gagal menjalankan terminal: {exc}"
+        _log_action("run_terminal_command", {"shell": sh, "command": cmd[:120]}, msg, False)
+        return {"ok": False, "error": msg, "shell": sh, "command": cmd}
+
+
 def execute_tool(name: str, args: Dict[str, Any], cfg: Dict[str, Any]) -> Dict[str, Any]:
     allow_app = bool(cfg.get("allow_app_launch", True))
     allow_sys = bool(cfg.get("allow_system_control", True))
+    allow_term = bool(cfg.get("allow_terminal_access", True))
     if name == "open_application":
         return open_application(str(args.get("app_name", "")), allow_app_launch=allow_app)
     if name == "list_installed_apps":
@@ -487,6 +608,15 @@ def execute_tool(name: str, args: Dict[str, Any], cfg: Dict[str, Any]) -> Dict[s
 
         songs = get_piano_player().list_songs()
         return {"ok": True, "count": len(songs), "songs": songs}
+    if name == "run_terminal_command":
+        return run_terminal_command(
+            command=str(args.get("command", "")),
+            shell=str(args.get("shell", "powershell")),
+            cwd=str(args.get("cwd", "")),
+            timeout_sec=args.get("timeout_sec", 30),
+            visible=bool(args.get("visible", False)),
+            allow_terminal_access=allow_term,
+        )
     return {"ok": False, "error": f"Tool '{name}' tidak tersedia."}
 
 
@@ -671,6 +801,40 @@ def get_tool_schemas() -> List[Dict[str, Any]]:
                 "parameters": {"type": "object", "properties": {}},
             },
         },
+        {
+            "type": "function",
+            "function": {
+                "name": "run_terminal_command",
+                "description": "Menjalankan perintah terminal Windows (PowerShell atau CMD) di laptop untuk cek file, git, python, node/npm, jaringan/ipconfig/ping, proses, menjalankan skrip, atau membuka jendela terminal terlihat (visible=true). Perintah berbahaya seperti format disk/hapus root diblokir.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "command": {
+                            "type": "string",
+                            "description": "Perintah PowerShell atau CMD yang akan dijalankan.",
+                        },
+                        "shell": {
+                            "type": "string",
+                            "enum": ["powershell", "cmd"],
+                            "description": "Jenis shell (default: powershell).",
+                        },
+                        "cwd": {
+                            "type": "string",
+                            "description": "Folder kerja opsional (default: folder home pengguna).",
+                        },
+                        "timeout_sec": {
+                            "type": "integer",
+                            "description": "Batas waktu detik (1-120, default: 30).",
+                        },
+                        "visible": {
+                            "type": "boolean",
+                            "description": "Jika true, buka jendela console terminal interaktif di layar laptop.",
+                        },
+                    },
+                    "required": ["command"],
+                },
+            },
+        },
     ]
 
 
@@ -815,6 +979,20 @@ def try_direct_local_command(text: str, cfg: Dict[str, Any]) -> Optional[Tuple[s
         res = list_installed_apps()
         sample = ", ".join(res["apps"][:10])
         return (f"Akeno menemukan {res['count']} aplikasi di laptopmu, misalnya: {sample}.", "happy", ["Daftar aplikasi"])
+
+    # ---- Direct Terminal Command Fallback (terminal: / powershell: / ps: / cmd:) ----
+    m_term = re.match(r"^(terminal|powershell|ps|cmd)\s*:\s*(.+)$", raw, flags=re.IGNORECASE | re.DOTALL)
+    if m_term:
+        prefix = m_term.group(1).lower()
+        t_cmd = m_term.group(2).strip()
+        sh = "cmd" if prefix == "cmd" else "powershell"
+        res = run_terminal_command(t_cmd, shell=sh, allow_terminal_access=bool(cfg.get("allow_terminal_access", True)))
+        if res.get("ok"):
+            out_txt = (res.get("stdout") or "").strip()
+            reply_txt = f"Perintah selesai (exit {res.get('exit_code', 0)})." + (f" Output: {out_txt[:350]}" if out_txt else "")
+            return (reply_txt, "action", [res["message"]])
+        err_txt = res.get("error") or res.get("stderr") or "Perintah gagal."
+        return (f"Perintah gagal: {err_txt[:350]}", "surprised", [res.get("message", "Terminal gagal")])
 
     # ---- Open folder / website / app ----
     m = re.match(r"^(?:tolong\s+|akeno\s+|hana\s+|coba\s+)*(?:buka|bukakan|jalankan|nyalakan|open)\s+(?:folder\s+|aplikasi\s+|app\s+|website\s+|web\s+|situs\s+)?(.+?)[\.\!\?]*$", low)

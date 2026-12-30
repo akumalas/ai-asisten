@@ -10,7 +10,6 @@
     "electron": "^45.8.2"
   },
   "dependencies": {
-    "sisi-b-psx-horror": "file:../..",
-    "three": "^0.188.0"
+    "sisi-b-psx-horror": "file:../.."
   }
 }

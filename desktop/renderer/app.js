@@ -37,7 +37,6 @@
   const saveBtn = document.getElementById("btn-save-settings");
 
   let engine = null;
-  let activeAvatarMode = "3d";
   let spriteManifest = { poses: [] };
 
   function recreateCanvas() {
@@ -49,16 +48,7 @@
     return fresh;
   }
 
-  async function waitFor3DEngine(timeoutMs = 5000) {
-    const start = Date.now();
-    while (!window.AkenoVTuber3DEngine && Date.now() - start < timeoutMs) {
-      await new Promise((r) => setTimeout(r, 60));
-    }
-    return Boolean(window.AkenoVTuber3DEngine);
-  }
-
-  async function mountAvatarEngine(mode) {
-    const targetMode = mode === "2d" ? "2d" : (mode === "3d" ? "3d" : "3d_glb");
+  async function mountAvatarEngine() {
     if (engine) {
       try {
         engine.stopSpeech?.();
@@ -67,28 +57,7 @@
       engine = null;
     }
     const cvs = recreateCanvas();
-
-    if ((targetMode === "3d_glb" || targetMode === "3d") && (await waitFor3DEngine())) {
-      activeAvatarMode = targetMode;
-      const modelType = targetMode === "3d_glb" ? "glb" : "fbx";
-      engine = new window.AkenoVTuber3DEngine(cvs, API_BASE, { modelType });
-      engine.setScale(currentConfig.character_scale || 1.0);
-      engine.start();
-      try {
-        await engine.loadSprites();
-        buildPoseGrid(window.AKENO_3D_POSES || []);
-        return;
-      } catch (err) {
-        console.warn("[Akeno] 3D load failed, falling back to 2D:", err);
-        try { engine.dispose?.(); } catch (_) {}
-        engine = null;
-      }
-    }
-
-    // Fallback or explicit 2D Nano Banana sprites
-    activeAvatarMode = "2d";
-    const cvs2d = targetMode !== "2d" ? recreateCanvas() : cvs;
-    engine = new (window.AkenoVTuberEngine || window.HanaVTuberEngine)(cvs2d, API_BASE);
+    engine = new (window.AkenoVTuberEngine || window.HanaVTuberEngine)(cvs, API_BASE);
     engine.setScale(currentConfig.character_scale || 1.0);
     engine.start();
     await engine.loadSprites(spriteManifest);
@@ -150,7 +119,60 @@
   let lastClickThrough = null;
   let bubbleTimer = null;
   let activeRequestController = null;
+  let activeTtsController = null;
   let cancelRevealTimer = null;
+
+  function abortDeferredTts() {
+    if (activeTtsController) {
+      try { activeTtsController.abort(); } catch (_) {}
+      activeTtsController = null;
+    }
+  }
+
+  async function playOrFetchDeferredAudio(data, onSpeechDone) {
+    if (!data) return;
+    if (data.audio_base64) {
+      engine.playSpeechBase64(data.audio_base64, onSpeechDone);
+      return;
+    }
+    if (!data.tts_pending) return;
+
+    abortDeferredTts();
+    const ttsCtrl = new AbortController();
+    activeTtsController = ttsCtrl;
+    try {
+      const resp = await fetch(`${API_BASE}/api/tts`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          text: data.speech_text || data.reply || "",
+          emotion: data.emotion || "neutral",
+          speech_lang: data.speech_lang || "auto",
+        }),
+        signal: ttsCtrl.signal,
+      });
+      if (!resp.ok || ttsCtrl.signal.aborted) return;
+      const ttsData = await resp.json();
+      if (ttsCtrl.signal.aborted) return;
+      if (ttsData?.audio_base64) {
+        if (bubbleTimer) clearTimeout(bubbleTimer);
+        engine.playSpeechBase64(ttsData.audio_base64, () => {
+          if (onSpeechDone) onSpeechDone();
+          bubbleTimer = setTimeout(() => {
+            if (!engine?.isSpeaking) bubble.classList.add("hidden");
+          }, 5500);
+        });
+      }
+    } catch (err) {
+      if (err?.name !== "AbortError") {
+        console.warn("[TTS] Deferred audio fetch failed:", err);
+      }
+    } finally {
+      if (activeTtsController === ttsCtrl) {
+        activeTtsController = null;
+      }
+    }
+  }
 
   function beginCancellableRequest(delayMs = 4500) {
     if (cancelRevealTimer) clearTimeout(cancelRevealTimer);
@@ -183,6 +205,7 @@
     cancelRevealTimer = null;
     bubbleCancelWrap?.classList.add("hidden");
     isSending = false;
+    abortDeferredTts();
     try { ctrl.abort(); } catch (_) {}
     engine?.stopSpeech?.();
     engine?.setEmotion("neutral", 0);
@@ -302,16 +325,30 @@
     document.body.style.background = "#121216";
   }
 
-  // --- Drag window handle ---
+  // --- Drag window handle (main composer grip + Settings header/hero/footer) ---
   if (desktop && desktop.isElectron) {
     let dragging = false;
     let lastX = 0;
     let lastY = 0;
-    dragHandle.addEventListener("mousedown", (e) => {
+    const startDrag = (e) => {
+      if (e.button !== 0) return;
       dragging = true;
       lastX = e.screenX;
       lastY = e.screenY;
+      document.body.classList.add("window-dragging");
       e.preventDefault();
+    };
+    const stopDrag = () => {
+      if (!dragging) return;
+      dragging = false;
+      document.body.classList.remove("window-dragging");
+    };
+    dragHandle.addEventListener("mousedown", startDrag);
+    settingsModal?.querySelectorAll(".modal-topbar, .modal-hero, .modal-footer").forEach((zone) => {
+      zone.addEventListener("mousedown", (e) => {
+        if (e.target.closest("button, input, select, textarea, a, label")) return;
+        startDrag(e);
+      });
     });
     window.addEventListener("mousemove", (e) => {
       if (!dragging) return;
@@ -321,9 +358,8 @@
       lastY = e.screenY;
       desktop.moveWindow(dx, dy);
     });
-    window.addEventListener("mouseup", () => {
-      dragging = false;
-    });
+    window.addEventListener("mouseup", stopDrag);
+    window.addEventListener("blur", stopDrag);
   }
 
   // --- Clean / Zen Mode (hide all controls) ---
@@ -427,6 +463,8 @@
   async function sendTextMessage(message) {
     const text = message.trim();
     if (!text || isSending) return;
+    abortDeferredTts();
+    engine?.stopSpeech?.();
     isSending = true;
     chatInput.value = "";
     const controller = beginCancellableRequest(4500);
@@ -437,7 +475,7 @@
       const resp = await fetch(`${API_BASE}/api/chat`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message: text }),
+        body: JSON.stringify({ message: text, defer_tts: true }),
         signal: controller.signal,
       });
       const data = await resp.json();
@@ -445,15 +483,14 @@
       const emotion = data.emotion || "neutral";
       const reply = data.reply || "...";
       const actions = data.actions || [];
-      showBubble(reply, emotion, actions, "", 18000, data.speech_text || "");
-      engine.setEmotion(emotion, emotion === "neutral" ? 0 : 4800);
-      if (data.audio_base64) {
-        engine.playSpeechBase64(data.audio_base64, () => {
-          if (engine.activeEmotion !== "neutral") {
-            engine.setEmotion(engine.activeEmotion, 1600);
-          }
-        });
-      }
+      showBubble(reply, emotion, actions, "", 24000, data.speech_text || "");
+      engine.setEmotion(emotion, emotion === "neutral" ? 0 : 5200);
+      endCancellableRequest(controller);
+      playOrFetchDeferredAudio(data, () => {
+        if (engine.activeEmotion !== "neutral") {
+          engine.setEmotion(engine.activeEmotion, 1600);
+        }
+      });
     } catch (err) {
       if (err?.name === "AbortError" || controller.signal.aborted) return;
       engine.setEmotion("surprised", 3500);
@@ -470,6 +507,8 @@
   // --- Screen-Awareness (Vision) button ---
   async function triggerScreenVision() {
     if (isSending) return;
+    abortDeferredTts();
+    engine?.stopSpeech?.();
     const prompt = chatInput.value.trim();
     chatInput.value = "";
     isSending = true;
@@ -480,19 +519,18 @@
       const resp = await fetch(`${API_BASE}/api/vision-chat`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message: prompt }),
+        body: JSON.stringify({ message: prompt, defer_tts: true }),
         signal: controller.signal,
       });
       const data = await resp.json();
       if (controller.signal.aborted) return;
       const emotion = data.emotion || "thinking";
-      showBubble(data.reply || "...", emotion, data.actions || [], prompt ? `[Layar] ${prompt}` : "Lihat layar", 20000, data.speech_text || "");
-      engine.setEmotion(emotion, 5000);
-      if (data.audio_base64) {
-        engine.playSpeechBase64(data.audio_base64, () => {
-          if (engine.activeEmotion !== "neutral") engine.setEmotion(engine.activeEmotion, 1600);
-        });
-      }
+      showBubble(data.reply || "...", emotion, data.actions || [], prompt ? `[Layar] ${prompt}` : "Lihat layar", 24000, data.speech_text || "");
+      engine.setEmotion(emotion, 5200);
+      endCancellableRequest(controller);
+      playOrFetchDeferredAudio(data, () => {
+        if (engine.activeEmotion !== "neutral") engine.setEmotion(engine.activeEmotion, 1600);
+      });
     } catch (err) {
       if (err?.name === "AbortError" || controller.signal.aborted) return;
       engine.setEmotion("surprised", 3500);
@@ -561,6 +599,8 @@
   }
 
   async function uploadVoiceBlob(blob) {
+    abortDeferredTts();
+    engine?.stopSpeech?.();
     isSending = true;
     const controller = beginCancellableRequest(4500);
     engine.setEmotion("thinking", 0);
@@ -569,6 +609,7 @@
     try {
       const form = new FormData();
       form.append("audio", blob, "voice.webm");
+      form.append("defer_tts", "true");
       const resp = await fetch(`${API_BASE}/api/voice-chat`, {
         method: "POST",
         body: form,
@@ -577,13 +618,12 @@
       const data = await resp.json();
       if (controller.signal.aborted) return;
       const emotion = data.emotion || "neutral";
-      showBubble(data.reply || "...", emotion, data.actions || [], data.transcript || "", 18000, data.speech_text || "");
-      engine.setEmotion(emotion, emotion === "neutral" ? 0 : 4800);
-      if (data.audio_base64) {
-        engine.playSpeechBase64(data.audio_base64, () => {
-          if (engine.activeEmotion !== "neutral") engine.setEmotion(engine.activeEmotion, 1600);
-        });
-      }
+      showBubble(data.reply || "...", emotion, data.actions || [], data.transcript || "", 24000, data.speech_text || "");
+      engine.setEmotion(emotion, emotion === "neutral" ? 0 : 5200);
+      endCancellableRequest(controller);
+      playOrFetchDeferredAudio(data, () => {
+        if (engine.activeEmotion !== "neutral") engine.setEmotion(engine.activeEmotion, 1600);
+      });
     } catch (err) {
       if (err?.name === "AbortError" || controller.signal.aborted) return;
       engine.setEmotion("surprised", 3500);
@@ -902,9 +942,19 @@
       const r = await fetch(`${API_BASE}/api/rvc/status`);
       const d = await r.json();
       if (d.ok) {
-        const dev = d.cuda_available ? (d.gpu_name || "CUDA") : "CPU";
-        const state = d.loaded ? "aktif di memori" : "siap dimuat";
-        el.textContent = `${d.pth_file} | ${dev} | ${state}`;
+        const dev =
+          d.cuda_available === true
+            ? (d.gpu_name || "CUDA")
+            : d.cuda_available === false
+            ? "CPU"
+            : "mode hemat RAM";
+        const btag = d.backend === "onnx" ? "ONNX" : "PyTorch";
+        const state = d.loaded ? "aktif di memori" : "belum dimuat";
+        const memParts = [];
+        if (typeof d.ram_mb === "number" && d.ram_mb > 0) memParts.push(`RAM ${d.ram_mb.toFixed(0)}MB`);
+        if (d.loaded && typeof d.vram_mb === "number" && d.vram_mb > 0) memParts.push(`VRAM ${d.vram_mb.toFixed(0)}MB`);
+        const memStr = memParts.length > 0 ? ` | ${memParts.join(" · ")}` : "";
+        el.textContent = `${d.pth_file} [${btag}] | ${dev} | ${state}${memStr}`;
       } else {
         el.textContent = d.last_error || "Model RVC belum ditemukan.";
       }
@@ -912,6 +962,23 @@
       el.textContent = "Gagal memeriksa status RVC.";
     }
   }
+
+  document.getElementById("btn-rvc-unload")?.addEventListener("click", async () => {
+    try {
+      const r = await fetch(`${API_BASE}/api/rvc/unload`, { method: "POST" });
+      const d = await r.json();
+      if (d.ok) {
+        settingsStatus.textContent = d.was_loaded
+          ? `RAM RVC dikosongkan (RAM ${Number(d.ram_mb || 0).toFixed(0)} MB, VRAM ${Number(d.vram_mb || 0).toFixed(0)} MB).`
+          : `RVC memang belum dimuat (RAM ${Number(d.ram_mb || 0).toFixed(0)} MB).`;
+      } else {
+        settingsStatus.textContent = "Gagal mengosongkan RAM RVC.";
+      }
+      loadRvcStatus();
+    } catch (_) {
+      settingsStatus.textContent = "Gagal menghubungi backend untuk mengosongkan RAM RVC.";
+    }
+  });
 
   async function loadVoiceProfile() {
     const box = document.getElementById("voice-profile-summary");
@@ -1247,18 +1314,29 @@
       const ri = Number(currentConfig.rvc_index_rate ?? 0.20);
       rvcIndexInput.value = ri;
       rvcIndexLabel.textContent = ri.toFixed(2);
+      const rvcIdleSel = document.getElementById("cfg-rvc-idle-unload");
+      if (rvcIdleSel) rvcIdleSel.value = String(currentConfig.rvc_idle_unload_sec ?? 180);
+      const rvcPrewarmEl = document.getElementById("cfg-rvc-prewarm");
+      if (rvcPrewarmEl) rvcPrewarmEl.checked = Boolean(currentConfig.rvc_prewarm_on_startup ?? false);
       document.getElementById("cfg-wake-enabled").checked = Boolean(currentConfig.wake_word_enabled);
       document.getElementById("cfg-wake-phrases").value = currentConfig.wake_word_phrases || "akeno, hey akeno, hai akeno, halo akeno";
 
       document.getElementById("cfg-allow-apps").checked = Boolean(currentConfig.allow_app_launch);
       document.getElementById("cfg-allow-sys").checked = Boolean(currentConfig.allow_system_control);
       document.getElementById("cfg-allow-vision").checked = Boolean(currentConfig.allow_screen_vision ?? true);
+      document.getElementById("cfg-allow-terminal").checked = Boolean(currentConfig.allow_terminal_access ?? true);
 
       document.getElementById("cfg-always-on-top").checked = Boolean(currentConfig.always_on_top);
-      document.getElementById("cfg-avatar-mode").value = currentConfig.avatar_mode || "3d_glb";
       const s = Number(currentConfig.character_scale || 1.0);
       scaleInput.value = s;
       scaleLabel.textContent = `${Math.round(s * 100)}%`;
+
+      document.getElementById("cfg-telegram-enabled").checked = Boolean(currentConfig.telegram_enabled);
+      document.getElementById("telegram-token-status").textContent = currentConfig.telegram_bot_token_set ? "(tersimpan)" : "(belum diisi)";
+      document.getElementById("cfg-telegram-token").value = "";
+      document.getElementById("cfg-telegram-chat-ids").value = currentConfig.telegram_allowed_chat_ids || "";
+      document.getElementById("cfg-telegram-speak-laptop").checked = Boolean(currentConfig.telegram_speak_on_laptop ?? true);
+      document.getElementById("cfg-telegram-auto-wake").checked = Boolean(currentConfig.telegram_auto_wake_ui ?? true);
 
       const ar = await fetch(`${API_BASE}/api/apps`);
       const ad = await ar.json();
@@ -1268,6 +1346,7 @@
       loadVoiceProfile();
       loadRvcStatus();
       loadPianoPanel();
+      loadTelegramStatus();
     } catch (_) {
       settingsStatus.textContent = "Gagal memuat konfigurasi.";
     }
@@ -1299,14 +1378,20 @@
       rvc_enabled: document.getElementById("cfg-rvc-enabled").checked,
       rvc_pitch_shift: parseInt(rvcPitchInput.value, 10) || 0,
       rvc_index_rate: Number.isFinite(parseFloat(rvcIndexInput.value)) ? parseFloat(rvcIndexInput.value) : 0.20,
+      rvc_idle_unload_sec: parseInt(document.getElementById("cfg-rvc-idle-unload")?.value ?? "180", 10),
+      rvc_prewarm_on_startup: Boolean(document.getElementById("cfg-rvc-prewarm")?.checked),
       wake_word_enabled: document.getElementById("cfg-wake-enabled").checked,
       wake_word_phrases: document.getElementById("cfg-wake-phrases").value.trim(),
       allow_app_launch: document.getElementById("cfg-allow-apps").checked,
       allow_system_control: document.getElementById("cfg-allow-sys").checked,
       allow_screen_vision: document.getElementById("cfg-allow-vision").checked,
+      allow_terminal_access: document.getElementById("cfg-allow-terminal").checked,
       always_on_top: document.getElementById("cfg-always-on-top").checked,
-      avatar_mode: document.getElementById("cfg-avatar-mode").value,
       character_scale: parseFloat(scaleInput.value),
+      telegram_enabled: document.getElementById("cfg-telegram-enabled").checked,
+      telegram_allowed_chat_ids: document.getElementById("cfg-telegram-chat-ids").value.trim(),
+      telegram_speak_on_laptop: document.getElementById("cfg-telegram-speak-laptop").checked,
+      telegram_auto_wake_ui: document.getElementById("cfg-telegram-auto-wake").checked,
     };
     const gk = document.getElementById("cfg-gemini-key").value.trim();
     if (gk) payload.gemini_api_key = gk;
@@ -1314,6 +1399,8 @@
     if (ok) payload.openai_api_key = ok;
     const nrk = document.getElementById("cfg-ninerouter-key").value.trim();
     if (nrk) payload.ninerouter_api_key = nrk;
+    const tgt = document.getElementById("cfg-telegram-token").value.trim();
+    if (tgt) payload.telegram_bot_token = tgt;
 
     try {
       const r = await fetch(`${API_BASE}/api/config`, {
@@ -1326,16 +1413,136 @@
       pinBtn.classList.toggle("active", alwaysOnTop);
       if (desktop) desktop.setAlwaysOnTop(alwaysOnTop);
       engine.setScale(currentConfig.character_scale || 1.0);
-      if ((currentConfig.avatar_mode || "3d_glb") !== activeAvatarMode) {
-        mountAvatarEngine(currentConfig.avatar_mode || "3d_glb");
-      }
       toggleWakeWord(Boolean(currentConfig.wake_word_enabled));
+      loadTelegramStatus();
       settingsStatus.textContent = "Pengaturan tersimpan!";
       setTimeout(() => settingsModal.classList.add("hidden"), 650);
     } catch (_) {
       settingsStatus.textContent = "Gagal menyimpan pengaturan.";
     }
   });
+
+  // --- Telegram Remote Bridge UI + Real-time Desktop SSE ---
+  const telegramStatusText = document.getElementById("telegram-status-text");
+
+  async function loadTelegramStatus() {
+    if (!telegramStatusText) return;
+    try {
+      const r = await fetch(`${API_BASE}/api/telegram/status`);
+      const d = await r.json();
+      if (!d.ok) {
+        telegramStatusText.textContent = "Gagal memuat status Telegram.";
+        return;
+      }
+      const code = d.pairing_code || "------";
+      if (!d.enabled) {
+        telegramStatusText.textContent = `Nonaktif. Aktifkan toggle, simpan token, lalu kirim: /pair ${code}`;
+      } else if (d.last_error) {
+        telegramStatusText.textContent = `Error: ${d.last_error}`;
+      } else if (d.connected) {
+        const bot = d.bot_username ? `@${d.bot_username}` : "Bot";
+        const pairInfo = d.paired_count > 0
+          ? `Terkunci ke ${d.paired_count} pemilik (${d.paired_ids_preview})`
+          : `Belum dipasangkan — kirim /pair ${code}`;
+        telegramStatusText.textContent = `Online (${bot}) • ${pairInfo} • SSE: ${d.desktop_clients} client`;
+      } else {
+        telegramStatusText.textContent = `Menghubungkan ke Telegram... • Kode pair: /pair ${code}`;
+      }
+    } catch (_) {
+      telegramStatusText.textContent = "Gagal menghubungi server status Telegram.";
+    }
+  }
+
+  document.getElementById("btn-telegram-test")?.addEventListener("click", async () => {
+    const typedToken = document.getElementById("cfg-telegram-token")?.value.trim() || "";
+    if (telegramStatusText) telegramStatusText.textContent = "Memeriksa koneksi bot Telegram...";
+    try {
+      const r = await fetch(`${API_BASE}/api/telegram/test`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: typedToken }),
+      });
+      const d = await r.json();
+      if (!d.ok) {
+        if (telegramStatusText) telegramStatusText.textContent = `Gagal: ${d.error || "Token tidak valid."}`;
+        return;
+      }
+      const bot = d.username ? `@${d.username}` : (d.first_name || "Bot");
+      const pingMsg = d.pinged ? "Pesan tes dikirim ke Telegram pemilik!" : `Kirim /pair ${d.pairing_code} di chat ${bot} untuk mengunci.`;
+      if (telegramStatusText) telegramStatusText.textContent = `OK (${bot}) • ${pingMsg}`;
+    } catch (_) {
+      if (telegramStatusText) telegramStatusText.textContent = "Gagal menghubungi backend untuk tes Telegram.";
+    }
+  });
+
+  document.getElementById("btn-telegram-new-code")?.addEventListener("click", async () => {
+    try {
+      const r = await fetch(`${API_BASE}/api/telegram/pairing-code`, { method: "POST" });
+      const d = await r.json();
+      if (d.ok && telegramStatusText) {
+        telegramStatusText.textContent = `Kode pairing baru: /pair ${d.pairing_code} (kirim ke bot Telegram kamu).`;
+      }
+    } catch (_) {
+      if (telegramStatusText) telegramStatusText.textContent = "Gagal membuat kode pairing baru.";
+    }
+  });
+
+  let desktopEvents = null;
+  function connectDesktopEvents() {
+    if (desktopEvents) {
+      try { desktopEvents.close(); } catch (_) {}
+      desktopEvents = null;
+    }
+    try {
+      const es = new EventSource(`${API_BASE}/api/events`);
+      desktopEvents = es;
+
+      es.addEventListener("window_show", () => {
+        desktop?.showWindow?.();
+        engine?.triggerBounce?.("wave", 2500);
+      });
+
+      es.addEventListener("window_hide", () => {
+        engine?.stopSpeech?.();
+        desktop?.minimizeWindow?.();
+      });
+
+      es.addEventListener("stop_all", () => {
+        engine?.stopSpeech?.();
+        engine?.setEmotion?.("neutral", 0);
+        showBubble("Perintah dihentikan dari Telegram.", "neutral", [], "", 2800);
+      });
+
+      es.addEventListener("telegram_thinking", (ev) => {
+        let d = {};
+        try { d = JSON.parse(ev.data || "{}"); } catch (_) {}
+        if (d.wake_ui) desktop?.showWindow?.();
+        engine?.setEmotion?.("thinking", 0);
+        showBubble("Akeno sedang memproses perintah dari Telegram...", "thinking", [], d.transcript || "", 0);
+      });
+
+      es.addEventListener("telegram_reply", (ev) => {
+        let d = {};
+        try { d = JSON.parse(ev.data || "{}"); } catch (_) {}
+        abortDeferredTts();
+        if (d.wake_ui) desktop?.showWindow?.();
+        const emo = d.emotion || "neutral";
+        showBubble(d.reply || "...", emo, d.actions || [], d.transcript || "", 18000, d.speech_text || "");
+        engine?.setEmotion?.(emo, emo === "neutral" ? 0 : 4800);
+        if (d.audio_base64) {
+          engine?.playSpeechBase64?.(d.audio_base64, () => {
+            if (engine.activeEmotion !== "neutral") {
+              engine.setEmotion(engine.activeEmotion, 1600);
+            }
+          });
+        }
+      });
+
+      es.onerror = () => {
+        // Browser EventSource automatically retries with backoff
+      };
+    } catch (_) {}
+  }
 
   // --- Boot Sequence ---
   async function init() {
@@ -1351,7 +1558,8 @@
       pinBtn.classList.toggle("active", alwaysOnTop);
       setCleanMode(Boolean(currentConfig.clean_mode), false);
 
-      await mountAvatarEngine(currentConfig.avatar_mode || "3d_glb");
+      await mountAvatarEngine();
+      connectDesktopEvents();
 
       if (currentConfig.wake_word_enabled && wakeListener) {
         wakeListener.start();

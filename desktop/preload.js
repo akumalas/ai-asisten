@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld("hanaDesktop", {
   setAlwaysOnTop: (enabled) => ipcRenderer.send("set-always-on-top", enabled),
   resizeWindow: (width, height) => ipcRenderer.send("resize-window", { width, height }),
   minimizeWindow: () => ipcRenderer.send("minimize-window"),
+  showWindow: () => ipcRenderer.send("show-window"),
   quitApp: () => ipcRenderer.send("quit-app"),
   onOpenSettings: (cb) => ipcRenderer.on("open-settings", () => cb()),
   onAlwaysOnTopChanged: (cb) => ipcRenderer.on("always-on-top-changed", (_e, val) => cb(val)),

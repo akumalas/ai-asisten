@@ -72,6 +72,69 @@
       "label": "Mendengarkan",
       "emotion": "listening",
       "category": "motion"
+    },
+    {
+      "id": "blush_avert",
+      "file": "/sprites/blush_avert.png",
+      "label": "Melengos Malu",
+      "emotion": "blush_avert",
+      "category": "blush"
+    },
+    {
+      "id": "blush_red",
+      "file": "/sprites/blush_red.png",
+      "label": "Merah Padam",
+      "emotion": "blush_red",
+      "category": "blush"
+    },
+    {
+      "id": "blush_curt",
+      "file": "/sprites/blush_curt.png",
+      "label": "Ketus (Hmph!)",
+      "emotion": "blush_curt",
+      "category": "blush"
+    },
+    {
+      "id": "blush_bashful",
+      "file": "/sprites/blush_bashful.png",
+      "label": "Tersipu Manis",
+      "emotion": "blush_bashful",
+      "category": "blush"
+    },
+    {
+      "id": "blush_surprised",
+      "file": "/sprites/blush_surprised.png",
+      "label": "Kaget Salting",
+      "emotion": "blush_surprised",
+      "category": "blush"
+    },
+    {
+      "id": "blush_embarrassed",
+      "file": "/sprites/blush_embarrassed.png",
+      "label": "Malu Berat",
+      "emotion": "blush_embarrassed",
+      "category": "blush"
+    },
+    {
+      "id": "blush_happy",
+      "file": "/sprites/blush_happy.png",
+      "label": "Senang Merona",
+      "emotion": "blush_happy",
+      "category": "blush"
+    },
+    {
+      "id": "blush_nervous",
+      "file": "/sprites/blush_nervous.png",
+      "label": "Panik Salting",
+      "emotion": "blush_nervous",
+      "category": "blush"
+    },
+    {
+      "id": "blush_counter",
+      "file": "/sprites/blush_counter.png",
+      "label": "Marah Tsundere",
+      "emotion": "blush_counter",
+      "category": "blush"
     }
   ]
 }

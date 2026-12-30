@@ -28,7 +28,7 @@ def get_padding(kernel_size: int, dilation: int = 1) -> int:
 
 def sequence_mask(length: torch.Tensor, max_length: Optional[int] = None) -> torch.Tensor:
     if max_length is None:
-        max_length = int(length.max().item())
+        max_length = length.max()
     x = torch.arange(max_length, dtype=length.dtype, device=length.device)
     return x.unsqueeze(0) < length.unsqueeze(1)
 
@@ -128,6 +128,10 @@ class MultiHeadAttention(nn.Module):
         return output, p_attn
 
     def _get_relative_embeddings(self, rel_emb: torch.Tensor, length: int) -> torch.Tensor:
+        if torch.onnx.is_in_onnx_export():
+            pad_length = length - (self.window_size + 1)
+            padded = F.pad(rel_emb, [0, 0, pad_length, pad_length, 0, 0])
+            return padded[:, : 2 * length - 1]
         pad_length = max(length - (self.window_size + 1), 0)
         slice_start = max((self.window_size + 1) - length, 0)
         slice_end = slice_start + 2 * length - 1
@@ -290,7 +294,6 @@ class WN(nn.Module):
 
     def forward(self, x: torch.Tensor, x_mask: torch.Tensor, g: Optional[torch.Tensor] = None) -> torch.Tensor:
         output = torch.zeros_like(x)
-        n_channels_tensor = torch.IntTensor([self.hidden_channels])
         if g is not None:
             g = self.cond_layer(g)
         for i in range(self.n_layers):
@@ -300,7 +303,10 @@ class WN(nn.Module):
                 g_l = g[:, cond_offset : cond_offset + 2 * self.hidden_channels, :]
             else:
                 g_l = torch.zeros_like(x_in)
-            acts = self.drop(fused_add_tanh_sigmoid_multiply(x_in, g_l, n_channels_tensor))
+            in_act = x_in + g_l
+            t_act = torch.tanh(in_act[:, : self.hidden_channels, :])
+            s_act = torch.sigmoid(in_act[:, self.hidden_channels :, :])
+            acts = self.drop(t_act * s_act)
             res_skip_acts = self.res_skip_layers[i](acts)
             if i < self.n_layers - 1:
                 x = (x + res_skip_acts[:, : self.hidden_channels, :]) * x_mask
@@ -644,7 +650,10 @@ class SynthesizerTrnMs768NSFsid(nn.Module):
         m_p, logs_p, x_mask = self.enc_p(phone, pitch, phone_lengths)
         z_p = (m_p + torch.exp(logs_p) * torch.randn_like(m_p) * 0.66666) * x_mask
         z = self.flow(z_p, x_mask, g=g, reverse=True)
-        o = self.dec((z * x_mask)[:, :, :max_len], nsff0, g=g)
+        z_masked = z * x_mask
+        if max_len is not None:
+            z_masked = z_masked[:, :, :max_len]
+        o = self.dec(z_masked, nsff0, g=g)
         return o
 
     def remove_weight_norm(self) -> None:
