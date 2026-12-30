@@ -39,6 +39,7 @@ from long_term_memory import (
 )
 from voice_engine import (
     detect_wake_word,
+    list_ninerouter_tts_models,
     load_voice_profile,
     synthesize_speech,
     transcribe_audio_fast,
@@ -88,6 +89,8 @@ class TTSRequest(BaseModel):
     rvc_index_rate: float | None = None
     speech_lang: str | None = None
     personality_mode: str = ""
+    tts_provider: str = ""
+    ninerouter_tts_model: str = ""
 
 
 class LearnVoiceRequest(BaseModel):
@@ -150,6 +153,16 @@ async def api_ninerouter_models(payload: Dict[str, Any] | None = None) -> Dict[s
     provided_key = str(body.get("api_key", "") or "").strip()
     key = provided_key or str(cfg.get("ninerouter_api_key", "") or "").strip()
     return await list_ninerouter_models(target_url, key)
+
+
+@app.post("/api/ninerouter/tts-models")
+async def api_ninerouter_tts_models(payload: Dict[str, Any] | None = None) -> Dict[str, Any]:
+    cfg = load_config()
+    body = payload or {}
+    target_url = str(body.get("url", "") or cfg.get("ninerouter_url", "http://127.0.0.1:20128/v1")).strip()
+    provided_key = str(body.get("api_key", "") or "").strip()
+    key = provided_key or str(cfg.get("ninerouter_api_key", "") or "").strip()
+    return await list_ninerouter_tts_models(target_url, key)
 
 
 @app.post("/api/ninerouter/start")
@@ -304,6 +317,10 @@ async def _maybe_tts(
             rvc_index_rate=float(cfg.get("rvc_index_rate", 0.20)),
             speech_lang=speech_lang or "auto",
             personality_mode=str(cfg.get("personality_mode", "onee_san")),
+            tts_provider=str(cfg.get("tts_provider", "edge")),
+            ninerouter_url=str(cfg.get("ninerouter_url", "http://127.0.0.1:20128/v1")),
+            ninerouter_api_key=str(cfg.get("ninerouter_api_key", "")),
+            ninerouter_tts_model=str(cfg.get("ninerouter_tts_model", "gemini/gemini-3.1-flash-tts-preview")),
         )
     except Exception as exc:
         print(f"[TTS_ERROR] {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
@@ -579,6 +596,8 @@ async def api_tts(req: TTSRequest) -> Dict[str, Any]:
     rvc_index_rate = float(cfg.get("rvc_index_rate", 0.20)) if req.rvc_index_rate is None else float(req.rvc_index_rate)
     speech_lang = req.speech_lang or "auto"
     personality_mode = req.personality_mode or str(cfg.get("personality_mode", "onee_san"))
+    tts_provider = req.tts_provider or str(cfg.get("tts_provider", "edge"))
+    ninerouter_tts_model = req.ninerouter_tts_model or str(cfg.get("ninerouter_tts_model", "gemini/gemini-3.1-flash-tts-preview"))
     try:
         audio_b64 = await synthesize_speech(
             req.text,
@@ -594,6 +613,10 @@ async def api_tts(req: TTSRequest) -> Dict[str, Any]:
             rvc_index_rate=rvc_index_rate,
             speech_lang=speech_lang,
             personality_mode=personality_mode,
+            tts_provider=tts_provider,
+            ninerouter_url=str(cfg.get("ninerouter_url", "http://127.0.0.1:20128/v1")),
+            ninerouter_api_key=str(cfg.get("ninerouter_api_key", "")),
+            ninerouter_tts_model=ninerouter_tts_model,
         )
         return {"ok": True, "audio_base64": audio_b64}
     except Exception as exc:

@@ -28,6 +28,9 @@ VALID_EMOTIONS = (
     "shy",
     "wink",
     "sultry",
+    "angry",
+    "love",
+    "sad",
 )
 
 PERSONALITY_PROMPTS: Dict[str, str] = {
@@ -42,7 +45,7 @@ PERSONALITY_PROMPTS: Dict[str, str] = {
         "Gaya bicara:\n"
         '- Mulai reaksi dengan gengsi/ketus lucu atau salting manis (mis. "Hmph!", "Ih...", "B-bukan berarti aku peduli ya...", "Jangan salah paham!", atau dalam Jepang "ふんっ", "べ、別にあなたのためじゃないんだからねっ…", "もー、しょうがないわね…"), lalu lunak, perhatian, dan manja di bagian akhir kalimat.\n'
         "- Tetap manis, sopan, dan hangat — jangan pernah benar-benar kasar, dingin, atau menyakitkan.\n"
-        '- Sering pakai tag emosi seperti [emotion:shy], [emotion:surprised], [emotion:happy], atau [emotion:wink] saat salting.'
+        '- Sering pakai tag emosi seperti [emotion:shy] (salting/blush), [emotion:angry] (ketus/ngambek lucu), [emotion:love] (manja/sayang), [emotion:surprised], [emotion:happy], atau [emotion:wink] saat bereaksi.'
     ),
     "cheerful": (
         "Kamu adalah Akeno dengan kepribadian CERIA MANIS yang hangat, ramah, optimis, energik, dan akrab seperti sahabat dekat.\n"
@@ -54,7 +57,7 @@ PERSONALITY_PROMPTS: Dict[str, str] = {
 SHARED_SYSTEM_RULES = """Aturan umum:
 - Jawab singkat dan enak didengar saat dibacakan suara (1-3 kalimat), kecuali pengguna meminta penjelasan panjang.
 - Awali SETIAP jawaban dengan SATU tag emosi di paling depan:
-  [emotion:neutral] | [emotion:happy] | [emotion:wave] | [emotion:thinking] | [emotion:action] | [emotion:surprised] | [emotion:listening] | [emotion:shy] | [emotion:wink] | [emotion:sultry]
+  [emotion:neutral] | [emotion:happy] | [emotion:wave] | [emotion:thinking] | [emotion:action] | [emotion:surprised] | [emotion:listening] | [emotion:shy] | [emotion:wink] | [emotion:sultry] | [emotion:angry] | [emotion:love] | [emotion:sad]
 - Gunakan tools desktop yang tersedia setiap kali pengguna meminta membuka aplikasi, website, folder, mengecek info laptop/jam/baterai, atau mengontrol volume/media.
 - Kamu juga bisa bermain piano secara otomatis di Roblox menggunakan tool `play_roblox_piano` (mendukung lagu bawaan seperti Für Elise, Canon in D, River Flows in You, Interstellar, Unravel, Happy Birthday, Twinkle, notasi Virtual Piano custom, atau file `.mid`), `stop_roblox_piano`, dan `list_roblox_piano_songs`. Ingatkan pengguna bahwa mereka bisa menekan tombol `F8` kapan saja untuk menghentikan permainan.
 - Gunakan tool memori (`remember_fact`) secara proaktif setiap kali pengguna menyebutkan nama/panggilan, hobi, preferensi, aplikasi favorit, pekerjaan, atau fakta penting tentang dirinya agar kamu selalu mengingatnya lintas sesi. Gunakan `recall_memories` saat perlu mengingat detail lama, dan `forget_memory` jika diminta melupakan sesuatu.
@@ -168,7 +171,15 @@ def extract_emotion(text: str, actions: List[str]) -> Tuple[str, str]:
         emotion = "action"
     elif not m:
         low = clean.lower()
-        if any(w in low for w in ("halo", "hai!", "selamat pagi", "selamat siang", "selamat sore", "selamat malam", "sampai jumpa")):
+        if any(w in low for w in ("hmph", "ih!", "kesal", "marah", "baka", "menyebalkan", "awas ya", "dih!", "dasar")):
+            emotion = "angry"
+        elif any(w in low for w in ("malu", "b-bukan", "salting", "ehh", "g-gengsi", "jangan gitu", "blush")):
+            emotion = "shy"
+        elif any(w in low for w in ("sayang", "cinta", "peluk", "kangen", "manja", "suka banget")):
+            emotion = "love"
+        elif any(w in low for w in ("sedih", "maaf ya", "kasihan", "huhu", "ngambek", "jahat")):
+            emotion = "sad"
+        elif any(w in low for w in ("halo", "hai!", "selamat pagi", "selamat siang", "selamat sore", "selamat malam", "sampai jumpa")):
             emotion = "wave"
         elif any(w in low for w in ("wah!", "serius?", "astaga", "kaget")):
             emotion = "surprised"

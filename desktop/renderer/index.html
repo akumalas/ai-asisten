@@ -4,6 +4,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Akeno — Desktop Companion</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="styles.css" />
   <script type="importmap">
     {
@@ -105,12 +108,18 @@
     <!-- Settings Sheet -->
     <div id="settings-modal" class="modal-backdrop hidden interactive">
       <div class="modal-card">
-        <div class="modal-header">
-          <div class="modal-title-group">
-            <h2>Pengaturan</h2>
-            <p class="modal-subtitle">Akeno Desktop Companion</p>
+        <div class="modal-topbar">
+          <div class="brand-lockup">
+            <span class="brand-mark" aria-hidden="true"></span>
+            <span class="brand-name">Akeno Studio</span>
           </div>
-          <button id="settings-close" class="icon-close" title="Tutup pengaturan" aria-label="Tutup">&times;</button>
+          <button id="settings-close" type="button" class="topbar-close" title="Tutup pengaturan" aria-label="Tutup">Kembali ke avatar</button>
+        </div>
+
+        <div class="modal-hero">
+          <p class="hero-eyebrow">AI COMPANION &middot; VOICE &middot; DESKTOP</p>
+          <h2>Pengaturan.</h2>
+          <p class="modal-subtitle">Kelola otak AI, suara, piano, memori &amp; sistem Akeno.</p>
         </div>
 
         <div class="tabs-wrap">
@@ -247,26 +256,46 @@
                 </select>
               </label>
               <label class="field">
-                <span class="field-label">Suara Dasar</span>
-                <select id="cfg-tts-voice">
-                  <option value="en-US-EmmaMultilingualNeural">Emma HD Multilingual — Ekspresif</option>
-                  <option value="en-US-AvaMultilingualNeural">Ava HD Multilingual — Lembut &amp; Cerah</option>
-                  <option value="ja-JP-NanamiNeural">Nanami — Jepang (Anime)</option>
-                  <option value="en-US-AriaNeural">Aria — English (US)</option>
-                  <option value="en-US-JennyNeural">Jenny — English (US Lembut)</option>
-                  <option value="id-ID-GadisNeural">Gadis — Indonesia (Standar)</option>
-                  <option value="id-ID-ArdiNeural">Ardi — Indonesia (Cowok)</option>
+                <span class="field-label">Mesin Suara (TTS)</span>
+                <select id="cfg-tts-provider">
+                  <option value="9router">9Router TTS — Gemini, ElevenLabs, OpenAI (/v1/audio/speech)</option>
+                  <option value="edge">Edge-TTS Lokal — Bawaan</option>
                 </select>
               </label>
-              <div class="grid-2">
+              <div id="ninerouter-tts-group" class="field-stack hidden">
                 <label class="field">
-                  <span class="field-label">Kecepatan</span>
-                  <input id="cfg-tts-rate" class="mono-input" type="text" placeholder="+4%" />
+                  <span class="field-label">Model / Voice 9Router TTS</span>
+                  <div class="row-inline">
+                    <select id="cfg-ninerouter-tts-select" class="mono-select"></select>
+                    <button id="btn-refresh-ninerouter-tts" type="button" class="btn-subtle">Muat</button>
+                  </div>
+                  <input id="cfg-ninerouter-tts-model" class="mono-input" type="text" placeholder="gemini/gemini-3.1-flash-tts-preview" />
                 </label>
+                <div id="ninerouter-tts-status" class="status-banner">Endpoint /v1/audio/speech — fallback otomatis ke Edge-TTS jika gagal.</div>
+              </div>
+              <div id="edge-tts-group" class="field-stack">
                 <label class="field">
-                  <span class="field-label">Nada / Pitch</span>
-                  <input id="cfg-tts-pitch" class="mono-input" type="text" placeholder="+4Hz" />
+                  <span class="field-label">Suara Dasar</span>
+                  <select id="cfg-tts-voice">
+                    <option value="en-US-EmmaMultilingualNeural">Emma HD Multilingual — Ekspresif</option>
+                    <option value="en-US-AvaMultilingualNeural">Ava HD Multilingual — Lembut &amp; Cerah</option>
+                    <option value="ja-JP-NanamiNeural">Nanami — Jepang (Anime)</option>
+                    <option value="en-US-AriaNeural">Aria — English (US)</option>
+                    <option value="en-US-JennyNeural">Jenny — English (US Lembut)</option>
+                    <option value="id-ID-GadisNeural">Gadis — Indonesia (Standar)</option>
+                    <option value="id-ID-ArdiNeural">Ardi — Indonesia (Cowok)</option>
+                  </select>
                 </label>
+                <div class="grid-2">
+                  <label class="field">
+                    <span class="field-label">Kecepatan</span>
+                    <input id="cfg-tts-rate" class="mono-input" type="text" placeholder="+4%" />
+                  </label>
+                  <label class="field">
+                    <span class="field-label">Nada / Pitch</span>
+                    <input id="cfg-tts-pitch" class="mono-input" type="text" placeholder="+4Hz" />
+                  </label>
+                </div>
               </div>
               <button id="btn-test-voice" type="button" class="btn-secondary btn-full">Tes Suara Akeno</button>
             </div>

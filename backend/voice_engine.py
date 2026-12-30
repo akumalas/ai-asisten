@@ -8,6 +8,7 @@ import io
 import json
 import re
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
@@ -42,6 +43,9 @@ EMOTION_MODULATION: Dict[str, Tuple[int, int]] = {
     "sultry": (-5, -2),
     "wink": (-2, +1),
     "shy": (-3, +1),
+    "angry": (+5, +3),
+    "love": (-4, +1),
+    "sad": (-6, -3),
 }
 
 _EN_STOPWORDS = {
@@ -460,6 +464,158 @@ async def _synth_edge_chunk(text: str, voice: str, rate: str, pitch: str) -> byt
     return b""
 
 
+def _normalize_ninerouter_v1(base_url: str) -> str:
+    base = (base_url or "").strip().rstrip("/")
+    if not base:
+        return "http://127.0.0.1:20128/v1"
+    if not base.endswith("/v1"):
+        base = f"{base}/v1"
+    return base
+
+
+def _is_mp3_bytes(data: bytes) -> bool:
+    if len(data) < 3:
+        return False
+    return data[:3] == b"ID3" or (data[0] == 0xFF and (data[1] & 0xE0) == 0xE0)
+
+
+def _ensure_mp3_bytes(audio_bytes: bytes) -> bytes:
+    """Convert non-MP3 bytes (e.g. WAV from Gemini TTS) to 192kbps MP3 via FFmpeg."""
+    if not audio_bytes or _is_mp3_bytes(audio_bytes):
+        return audio_bytes
+    try:
+        proc = subprocess.run(
+            [
+                _get_ffmpeg_exe(),
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-i",
+                "pipe:0",
+                "-c:a",
+                "libmp3lame",
+                "-b:a",
+                "192k",
+                "-f",
+                "mp3",
+                "pipe:1",
+            ],
+            input=audio_bytes,
+            capture_output=True,
+            timeout=20,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        if proc.returncode == 0 and proc.stdout:
+            return proc.stdout
+    except Exception:
+        pass
+    return audio_bytes
+
+
+async def list_ninerouter_tts_models(base_url: str, api_key: str = "") -> Dict[str, Any]:
+    """Discover available TTS models & voices from 9Router /v1/models/tts and /v1/audio/voices."""
+    base = _normalize_ninerouter_v1(base_url)
+    headers: Dict[str, str] = {}
+    if (api_key or "").strip():
+        headers["Authorization"] = f"Bearer {api_key.strip()}"
+
+    models: List[str] = []
+    seen: set[str] = set()
+
+    def _add(mid: str) -> None:
+        s = (mid or "").strip()
+        if s and s not in seen:
+            seen.add(s)
+            models.append(s)
+
+    try:
+        async with httpx.AsyncClient(timeout=8.0) as client:
+            resp = await client.get(f"{base}/models/tts", headers=headers)
+            if resp.status_code != 200:
+                return {
+                    "ok": False,
+                    "running": True,
+                    "url": base,
+                    "models": [],
+                    "error": f"HTTP {resp.status_code} dari {base}/models/tts",
+                }
+            data = resp.json().get("data", []) or []
+            raw_ids = [str(item.get("id", "")).strip() for item in data if isinstance(item, dict)]
+            # Prefer gemini/gemini-3.1-flash-tts-preview first if available
+            preferred = "gemini/gemini-3.1-flash-tts-preview"
+            if preferred in raw_ids:
+                _add(preferred)
+            for rid in raw_ids:
+                _add(rid)
+
+            for provider in ("elevenlabs", "deepgram", "inworld"):
+                try:
+                    vr = await client.get(
+                        f"{base}/audio/voices",
+                        params={"provider": provider},
+                        headers=headers,
+                    )
+                    if vr.status_code == 200:
+                        vdata = vr.json().get("data", []) or []
+                        for item in vdata:
+                            if isinstance(item, dict) and item.get("model"):
+                                _add(str(item["model"]))
+                except Exception:
+                    continue
+    except Exception as exc:
+        return {
+            "ok": False,
+            "running": False,
+            "url": base,
+            "models": [],
+            "error": f"Tidak dapat menghubungi 9Router ({base}): {str(exc)[:140]}",
+        }
+
+    for fb in ("google-tts/id", "google-tts/ja", "google-tts/en"):
+        _add(fb)
+
+    return {"ok": True, "running": True, "url": base, "models": models}
+
+
+async def synthesize_ninerouter_tts(
+    text: str,
+    base_url: str,
+    api_key: str = "",
+    model: str = "gemini/gemini-3.1-flash-tts-preview",
+    timeout: float = 25.0,
+) -> bytes:
+    """Synthesize speech via 9Router POST /v1/audio/speech using strictly {model, input}."""
+    m = (model or "").strip()
+    if not _has_speakable_chars(text) or not m:
+        return b""
+
+    base = _normalize_ninerouter_v1(base_url)
+    headers: Dict[str, str] = {"Content-Type": "application/json"}
+    if (api_key or "").strip():
+        headers["Authorization"] = f"Bearer {api_key.strip()}"
+
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        resp = await client.post(
+            f"{base}/audio/speech",
+            headers=headers,
+            json={"model": m, "input": text},
+        )
+    if resp.status_code != 200:
+        raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:160]}")
+
+    ctype = str(resp.headers.get("content-type", "")).lower()
+    if "application/json" in ctype:
+        payload = resp.json()
+        b64 = str(payload.get("audio", "") or "").strip()
+        audio_bytes = base64.b64decode(b64) if b64 else b""
+    else:
+        audio_bytes = resp.content
+
+    if len(audio_bytes) <= 256:
+        raise RuntimeError("9Router TTS returned empty audio")
+    return audio_bytes
+
+
 async def synthesize_speech(
     text: str,
     voice: str = "en-US-EmmaMultilingualNeural",
@@ -474,8 +630,12 @@ async def synthesize_speech(
     rvc_index_rate: float = 0.20,
     speech_lang: str = "auto",
     personality_mode: str = "onee_san",
+    tts_provider: str = "edge",
+    ninerouter_url: str = "http://127.0.0.1:20128/v1",
+    ninerouter_api_key: str = "",
+    ninerouter_tts_model: str = "gemini/gemini-3.1-flash-tts-preview",
 ) -> str:
-    """Return base64-encoded MP3 audio bytes with clause-level dynamic prosody + optional RVC GPU conversion."""
+    """Return base64-encoded MP3 audio bytes via 9Router TTS or Edge-TTS + optional RVC GPU conversion."""
     use_style = bool(style_enabled) and (style_preset or "akeno_learned").lower() != "natural"
     cleaned = clean_text_for_tts(text, expressive_pauses=(use_style or rvc_enabled))
     if not cleaned:
@@ -493,41 +653,65 @@ async def synthesize_speech(
     is_question = last_clause.endswith(("?", "？"))
     is_exclaim = last_clause.endswith(("!", "！"))
 
-    if rvc_enabled:
-        base_r = _parse_signed_int(rate, "%")
-        base_p = _parse_signed_int(pitch, "hz")
-        cal = {}
-        tasks = []
-        pauses: List[int] = []
-        for idx, cl in enumerate(clauses):
-            cr, cp, pause_ms = _clause_prosody(cl, idx, len(clauses), emotion, eff_lang, base_r, base_p, rvc_mode=True, personality_mode=personality_mode)
-            tasks.append(_synth_edge_chunk(cl, selected_voice, cr, cp))
-            pauses.append(pause_ms)
-        results = await asyncio.gather(*tasks, return_exceptions=True)
-        valid_pairs = [(res, p) for res, p in zip(results, pauses) if isinstance(res, (bytes, bytearray)) and res]
-        raw_mp3 = await asyncio.to_thread(_stitch_mp3_clauses_to_mp3, valid_pairs) if valid_pairs else b""
-    else:
-        comm_rate, comm_pitch, cal = resolve_voice_params(
-            base_rate=rate,
-            base_pitch=pitch,
-            emotion=emotion,
-            style_enabled=style_enabled,
-            style_preset=style_preset,
-        )
-        base_r = _parse_signed_int(comm_rate, "%")
-        base_p = _parse_signed_int(comm_pitch, "hz")
-        if use_style and len(clauses) > 1:
+    raw_mp3 = b""
+    cal: Dict[str, Any] = {}
+
+    if (tts_provider or "edge").strip().lower() == "9router" and (ninerouter_tts_model or "").strip():
+        if not rvc_enabled and use_style:
+            _, _, cal = resolve_voice_params(
+                base_rate=rate,
+                base_pitch=pitch,
+                emotion=emotion,
+                style_enabled=style_enabled,
+                style_preset=style_preset,
+            )
+        try:
+            raw_mp3 = await synthesize_ninerouter_tts(
+                cleaned,
+                base_url=ninerouter_url,
+                api_key=ninerouter_api_key,
+                model=ninerouter_tts_model.strip(),
+            )
+        except Exception as exc:
+            print(f"[9ROUTER_TTS_ERROR] {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+            raw_mp3 = b""
+
+    if not raw_mp3:
+        if rvc_enabled:
+            base_r = _parse_signed_int(rate, "%")
+            base_p = _parse_signed_int(pitch, "hz")
+            cal = {}
             tasks = []
-            pauses = []
+            pauses: List[int] = []
             for idx, cl in enumerate(clauses):
-                cr, cp, pause_ms = _clause_prosody(cl, idx, len(clauses), "neutral", eff_lang, base_r, base_p, rvc_mode=False, personality_mode=personality_mode)
+                cr, cp, pause_ms = _clause_prosody(cl, idx, len(clauses), emotion, eff_lang, base_r, base_p, rvc_mode=True, personality_mode=personality_mode)
                 tasks.append(_synth_edge_chunk(cl, selected_voice, cr, cp))
                 pauses.append(pause_ms)
             results = await asyncio.gather(*tasks, return_exceptions=True)
             valid_pairs = [(res, p) for res, p in zip(results, pauses) if isinstance(res, (bytes, bytearray)) and res]
             raw_mp3 = await asyncio.to_thread(_stitch_mp3_clauses_to_mp3, valid_pairs) if valid_pairs else b""
         else:
-            raw_mp3 = await _synth_edge_chunk(cleaned, selected_voice, comm_rate, comm_pitch)
+            comm_rate, comm_pitch, cal = resolve_voice_params(
+                base_rate=rate,
+                base_pitch=pitch,
+                emotion=emotion,
+                style_enabled=style_enabled,
+                style_preset=style_preset,
+            )
+            base_r = _parse_signed_int(comm_rate, "%")
+            base_p = _parse_signed_int(comm_pitch, "hz")
+            if use_style and len(clauses) > 1:
+                tasks = []
+                pauses = []
+                for idx, cl in enumerate(clauses):
+                    cr, cp, pause_ms = _clause_prosody(cl, idx, len(clauses), "neutral", eff_lang, base_r, base_p, rvc_mode=False, personality_mode=personality_mode)
+                    tasks.append(_synth_edge_chunk(cl, selected_voice, cr, cp))
+                    pauses.append(pause_ms)
+                results = await asyncio.gather(*tasks, return_exceptions=True)
+                valid_pairs = [(res, p) for res, p in zip(results, pauses) if isinstance(res, (bytes, bytearray)) and res]
+                raw_mp3 = await asyncio.to_thread(_stitch_mp3_clauses_to_mp3, valid_pairs) if valid_pairs else b""
+            else:
+                raw_mp3 = await _synth_edge_chunk(cleaned, selected_voice, comm_rate, comm_pitch)
 
     # Bulletproof fallback: if clause batch yielded empty bytes, retry full cleaned line once
     if not raw_mp3:
@@ -567,6 +751,7 @@ async def synthesize_speech(
                 pass
             # Fall back cleanly to DSP mastering if RVC fails
 
+    raw_mp3 = await asyncio.to_thread(_ensure_mp3_bytes, raw_mp3)
     if use_style and cal:
         raw_mp3 = apply_vocal_mastering_mp3(raw_mp3, cal)
     return base64.b64encode(raw_mp3).decode("ascii")

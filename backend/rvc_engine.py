@@ -165,8 +165,12 @@ def _sculpt_human_f0(
 
     emo = (emotion or "neutral").strip().lower()
     pm = (personality_mode or "onee_san").strip().lower()
-    if emo in ("happy", "surprised", "wink"):
+    if emo == "angry":
+        exp_factor = 1.28
+    elif emo in ("happy", "surprised", "wink"):
         exp_factor = 1.26
+    elif emo == "sad":
+        exp_factor = 1.12
     elif emo in ("sultry", "thinking", "shy"):
         exp_factor = 1.18
     else:
@@ -175,11 +179,14 @@ def _sculpt_human_f0(
     emo_shift_st = {
         "happy": 0.7,
         "surprised": 0.7,
+        "angry": 0.55,
         "wave": 0.4,
         "wink": 0.4,
+        "love": 0.30,
         "shy": 0.25,
         "sultry": -0.35,
         "thinking": -0.35,
+        "sad": -0.55,
     }.get(emo, 0.0)
 
     if pm == "tsundere":

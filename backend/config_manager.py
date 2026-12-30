@@ -28,6 +28,8 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "openai_base_url": "https://api.openai.com/v1",
     "openai_model": "gpt-4o-mini",
     "tts_enabled": True,
+    "tts_provider": "edge",  # "edge" | "9router"
+    "ninerouter_tts_model": "gemini/gemini-3.1-flash-tts-preview",
     "tts_voice": "en-US-EmmaMultilingualNeural",
     "speech_language": "auto",  # "auto" | "id" | "ja_sub_id" | "en_sub_id" | "ja" | "en"
     "tts_rate": "+0%",

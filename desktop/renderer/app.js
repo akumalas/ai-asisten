@@ -92,7 +92,7 @@
     engine.setScale(currentConfig.character_scale || 1.0);
     engine.start();
     await engine.loadSprites(spriteManifest);
-    buildPoseGrid(spriteManifest.poses || []);
+    buildPoseGrid(window.AKENO_2D_POSES || spriteManifest.poses || []);
   }
 
   const wakeListener = window.AkenoWakeWordListener
@@ -128,7 +128,7 @@
             if (data.mode === "wake") {
               wakeListener.enterFollowupWindow(10000);
             } else if (engine.activeEmotion !== "neutral") {
-              engine.setEmotion("neutral", 0);
+              engine.setEmotion(engine.activeEmotion, 1600);
             }
           };
           if (data.audio_base64) {
@@ -450,7 +450,7 @@
       if (data.audio_base64) {
         engine.playSpeechBase64(data.audio_base64, () => {
           if (engine.activeEmotion !== "neutral") {
-            engine.setEmotion("neutral", 0);
+            engine.setEmotion(engine.activeEmotion, 1600);
           }
         });
       }
@@ -490,7 +490,7 @@
       engine.setEmotion(emotion, 5000);
       if (data.audio_base64) {
         engine.playSpeechBase64(data.audio_base64, () => {
-          if (engine.activeEmotion !== "neutral") engine.setEmotion("neutral", 0);
+          if (engine.activeEmotion !== "neutral") engine.setEmotion(engine.activeEmotion, 1600);
         });
       }
     } catch (err) {
@@ -581,7 +581,7 @@
       engine.setEmotion(emotion, emotion === "neutral" ? 0 : 4800);
       if (data.audio_base64) {
         engine.playSpeechBase64(data.audio_base64, () => {
-          if (engine.activeEmotion !== "neutral") engine.setEmotion("neutral", 0);
+          if (engine.activeEmotion !== "neutral") engine.setEmotion(engine.activeEmotion, 1600);
         });
       }
     } catch (err) {
@@ -748,6 +748,71 @@
     }
   });
 
+  // --- 9Router TTS Controls (/v1/audio/speech) ---
+  const ttsProviderSelect = document.getElementById("cfg-tts-provider");
+  const nrTtsGroup = document.getElementById("ninerouter-tts-group");
+  const edgeTtsGroup = document.getElementById("edge-tts-group");
+  const nrTtsSelect = document.getElementById("cfg-ninerouter-tts-select");
+  const nrTtsInput = document.getElementById("cfg-ninerouter-tts-model");
+  const nrTtsStatus = document.getElementById("ninerouter-tts-status");
+
+  function updateTtsProviderVisibility() {
+    const isNr = (ttsProviderSelect?.value || "edge") === "9router";
+    nrTtsGroup?.classList.toggle("hidden", !isNr);
+    edgeTtsGroup?.classList.toggle("hidden", isNr);
+  }
+  ttsProviderSelect?.addEventListener("change", updateTtsProviderVisibility);
+
+  nrTtsSelect?.addEventListener("change", () => {
+    if (nrTtsInput) nrTtsInput.value = nrTtsSelect.value;
+  });
+
+  function syncNineRouterTtsSelect(modelId) {
+    if (!nrTtsSelect) return;
+    const exists = Array.from(nrTtsSelect.options).some((o) => o.value === modelId);
+    if (exists) nrTtsSelect.value = modelId;
+  }
+
+  async function refreshNineRouterTtsModels() {
+    const url = document.getElementById("cfg-ninerouter-url")?.value.trim() || "http://127.0.0.1:20128/v1";
+    const typedKey = document.getElementById("cfg-ninerouter-key")?.value.trim() || "";
+    if (nrTtsStatus) nrTtsStatus.textContent = "Memuat daftar model TTS dari 9Router...";
+    try {
+      const r = await fetch(`${API_BASE}/api/ninerouter/tts-models`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url, api_key: typedKey }),
+      });
+      const d = await r.json();
+      if (!nrTtsSelect) return;
+      nrTtsSelect.innerHTML = "";
+      const list = d.models || [];
+      if (!d.ok || list.length === 0) {
+        if (nrTtsStatus) nrTtsStatus.textContent = d.error || "Belum ada model TTS tersedia di 9Router.";
+        return;
+      }
+      const prev = nrTtsInput?.value.trim() || "";
+      list.forEach((m) => {
+        const opt = document.createElement("option");
+        opt.value = m;
+        opt.textContent = m;
+        if (m === prev) opt.selected = true;
+        nrTtsSelect.appendChild(opt);
+      });
+      if (!prev && nrTtsInput) {
+        nrTtsInput.value = list[0];
+      } else if (prev) {
+        syncNineRouterTtsSelect(prev);
+      }
+      if (nrTtsStatus) {
+        nrTtsStatus.textContent = `9Router TTS aktif — ${list.length} model/voice siap dipakai (fallback otomatis ke Edge-TTS).`;
+      }
+    } catch (_) {
+      if (nrTtsStatus) nrTtsStatus.textContent = "Gagal menghubungi backend untuk cek model 9Router TTS.";
+    }
+  }
+  document.getElementById("btn-refresh-ninerouter-tts")?.addEventListener("click", refreshNineRouterTtsModels);
+
   const geminiModelSelect = document.getElementById("cfg-gemini-model-select");
   const geminiModelInput = document.getElementById("cfg-gemini-model");
   geminiModelSelect.addEventListener("change", () => {
@@ -892,6 +957,8 @@
   document.getElementById("btn-test-voice").addEventListener("click", async () => {
     const speechMode = document.getElementById("cfg-speech-language").value || "auto";
     const personality_mode = document.getElementById("cfg-personality-mode")?.value || currentConfig.personality_mode || "onee_san";
+    const tts_provider = ttsProviderSelect?.value || currentConfig.tts_provider || "edge";
+    const ninerouter_tts_model = nrTtsInput?.value.trim() || currentConfig.ninerouter_tts_model || "gemini/gemini-3.1-flash-tts-preview";
     const voice = document.getElementById("cfg-tts-voice").value;
     const rate = document.getElementById("cfg-tts-rate").value;
     const pitch = document.getElementById("cfg-tts-pitch").value;
@@ -924,7 +991,13 @@
       speech_lang = "en";
     }
     try {
-      settingsStatus.textContent = rvc_enabled ? "Mengonversi suara via RVC GPU..." : "Menghasilkan suara tes...";
+      if (tts_provider === "9router") {
+        settingsStatus.textContent = rvc_enabled
+          ? "Menghasilkan suara via 9Router TTS + RVC GPU..."
+          : "Menghasilkan suara via 9Router TTS...";
+      } else {
+        settingsStatus.textContent = rvc_enabled ? "Mengonversi suara via RVC GPU..." : "Menghasilkan suara tes...";
+      }
       const r = await fetch(`${API_BASE}/api/tts`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -941,6 +1014,8 @@
           rvc_index_rate,
           speech_lang,
           personality_mode,
+          tts_provider,
+          ninerouter_tts_model,
         }),
       });
       const d = await r.json();
@@ -1153,6 +1228,12 @@
       document.getElementById("cfg-openai-model").value = currentConfig.openai_model || "gpt-4o-mini";
 
       document.getElementById("cfg-tts-enabled").checked = Boolean(currentConfig.tts_enabled);
+      if (ttsProviderSelect) ttsProviderSelect.value = currentConfig.tts_provider || "edge";
+      const nrTtsModelVal = currentConfig.ninerouter_tts_model || "gemini/gemini-3.1-flash-tts-preview";
+      if (nrTtsInput) nrTtsInput.value = nrTtsModelVal;
+      syncNineRouterTtsSelect(nrTtsModelVal);
+      updateTtsProviderVisibility();
+      refreshNineRouterTtsModels();
       document.getElementById("cfg-speech-language").value = currentConfig.speech_language || "auto";
       document.getElementById("cfg-tts-voice").value = currentConfig.tts_voice || "en-US-EmmaMultilingualNeural";
       document.getElementById("cfg-tts-rate").value = currentConfig.tts_rate || "+0%";
@@ -1207,6 +1288,8 @@
       openai_base_url: document.getElementById("cfg-openai-url").value.trim(),
       openai_model: document.getElementById("cfg-openai-model").value.trim(),
       tts_enabled: document.getElementById("cfg-tts-enabled").checked,
+      tts_provider: ttsProviderSelect?.value || "edge",
+      ninerouter_tts_model: nrTtsInput?.value.trim() || "gemini/gemini-3.1-flash-tts-preview",
       speech_language: document.getElementById("cfg-speech-language").value,
       tts_voice: document.getElementById("cfg-tts-voice").value,
       tts_rate: document.getElementById("cfg-tts-rate").value.trim(),

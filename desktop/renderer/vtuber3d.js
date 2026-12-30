@@ -18,7 +18,10 @@ const POSES_3D = [
   { id: "listening", label: "Mendengarkan", emotion: "listening" },
   { id: "wink", label: "Wink Menggoda", emotion: "wink" },
   { id: "sultry", label: "Elegan (Ara~)", emotion: "sultry" },
-  { id: "shy", label: "Malu", emotion: "shy" },
+  { id: "shy", label: "Malu / Blush", emotion: "shy" },
+  { id: "angry", label: "Marah / Kesal", emotion: "angry" },
+  { id: "love", label: "Sayang / Manja", emotion: "love" },
+  { id: "sad", label: "Sedih / Ngambek", emotion: "sad" },
 ];
 
 // Pose definitions: morphs + bones (for rigged FBX) + bodyMotion & rimColor (for static GLB half-body)
@@ -124,6 +127,37 @@ const POSE_DEFS = {
     body: { pitch: 6, yaw: 16, roll: -4.5, y: -0.012, z: -0.03 },
     rim: { color: 0xf0a0b0, intensity: 1.55 },
   },
+  angry: {
+    morphs: { blinkl: 0.22, blinkr: 0.22, "vrc.v_ff": 0.55, "vrc.v_ch": 0.35 },
+    head: { pitch: 4, yaw: -3, roll: -2 },
+    spine: { pitch: 4, roll: 0 },
+    eyeGaze: { x: 0, y: 1 },
+    armL: { raise: 32, fwd: 20, elbow: 85 },
+    armR: { raise: 32, fwd: 20, elbow: 85 },
+    body: { pitch: 5, yaw: -6, roll: -1.5, y: 0.008, z: 0.06, shiver: true },
+    rim: { color: 0xff3b30, intensity: 2.2 },
+  },
+  love: {
+    morphs: { blinkboth: 0.45, "vrc.v_ee": 0.62, "vrc.v_aa": 0.18 },
+    head: { pitch: -2, yaw: 4, roll: 7 },
+    spine: { pitch: -2, roll: 2 },
+    eyeGaze: { x: 0, y: -1 },
+    armL: { raise: 42, fwd: 34, elbow: 78 },
+    armR: { raise: 42, fwd: 34, elbow: 78 },
+    body: { pitch: -2, yaw: 6, roll: 5, y: 0.018, z: 0.05 },
+    bounce: true,
+    rim: { color: 0xff6b9d, intensity: 1.85 },
+  },
+  sad: {
+    morphs: { blinkboth: 0.55, "vrc.v_oh": 0.22, "vrc.v_ff": 0.18 },
+    head: { pitch: 11, yaw: -5, roll: -6 },
+    spine: { pitch: 6, roll: -1.5 },
+    eyeGaze: { x: -4, y: 7 },
+    armL: { raise: 8, fwd: 10, elbow: 18 },
+    armR: { raise: 8, fwd: 10, elbow: 18 },
+    body: { pitch: 7, yaw: -8, roll: -3.5, y: -0.022, z: -0.04 },
+    rim: { color: 0x6b8cff, intensity: 1.25 },
+  },
 };
 
 const ALL_MORPH_NAMES = [
@@ -180,6 +214,16 @@ class AkenoVTuber3DEngine {
     this.lastFrameTime = this.startTime;
     this.nextBlinkAt = this.startTime + 2500 + Math.random() * 2400;
     this.blinkUntil = 0;
+
+    // Multi-gesture speaking choreographer
+    this.speechGestureIdx = 0;
+    this.speechGestureUntil = 0;
+    this.vfxCanvas = null;
+    this.vfxCtx = null;
+    this.vfxTexture = null;
+    this.vfxSprite = null;
+    this.vfxAlpha = 0;
+    this.vfxEmotion = "neutral";
 
     // Audio / Lip-sync
     this.isSpeaking = false;
@@ -370,6 +414,7 @@ class AkenoVTuber3DEngine {
     this.modelRoot = root;
     this.headY = 1.48;
     this.isStaticMesh = true;
+    this._mountVfxSprite(this.headY - this.waistY - 0.04);
 
     this._updateCameraFraming();
     this.ready = true;
@@ -475,6 +520,7 @@ class AkenoVTuber3DEngine {
 
     this._calibrateArmVectors();
     this.isStaticMesh = false;
+    this._mountVfxSprite(this.headY - 0.02);
     this._updateCameraFraming();
     this.ready = true;
     console.log("[VTuber3D-FBX] Loaded Akeno FBX! Bones:", Object.keys(this.bones).length);
@@ -496,6 +542,209 @@ class AkenoVTuber3DEngine {
     this.armRestDirR = captureDir("UpperArm.R", "Forearm.R");
     this.foreRestDirL = captureDir("Forearm.L", "Hand.L");
     this.foreRestDirR = captureDir("Forearm.R", "Hand.R");
+  }
+
+  _mountVfxSprite(localY) {
+    if (!this.pivotGroup) return;
+    if (this.vfxSprite) {
+      this.pivotGroup.remove(this.vfxSprite);
+      this.vfxTexture?.dispose();
+      this.vfxSprite.material?.dispose();
+    }
+    this.vfxCanvas = document.createElement("canvas");
+    this.vfxCanvas.width = 256;
+    this.vfxCanvas.height = 256;
+    this.vfxCtx = this.vfxCanvas.getContext("2d");
+    this.vfxTexture = new THREE.CanvasTexture(this.vfxCanvas);
+    this.vfxTexture.colorSpace = THREE.SRGBColorSpace;
+    const mat = new THREE.SpriteMaterial({
+      map: this.vfxTexture,
+      transparent: true,
+      depthTest: false,
+      depthWrite: false,
+      opacity: 0,
+    });
+    this.vfxSprite = new THREE.Sprite(mat);
+    this.vfxSprite.scale.set(0.68, 0.68, 1);
+    this.vfxSprite.position.set(0, localY, 0.22);
+    this.vfxSprite.renderOrder = 10;
+    this.pivotGroup.add(this.vfxSprite);
+  }
+
+  _updateSpeakingGesture(now) {
+    if (!this.isSpeaking) return "none";
+    const modes = ["nod_affirm", "tilt_left", "tilt_right", "lean_close", "bounce_lively"];
+    if (now >= this.speechGestureUntil) {
+      let next = Math.floor(Math.random() * modes.length);
+      if (next === this.speechGestureIdx) next = (next + 1) % modes.length;
+      this.speechGestureIdx = next;
+      this.speechGestureUntil = now + 1700 + Math.random() * 800;
+    }
+    return modes[this.speechGestureIdx];
+  }
+
+  _drawVfxHeart(ctx, x, y, size, color, alpha = 1) {
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.translate(x, y);
+    ctx.fillStyle = color;
+    const s = size * 0.5;
+    ctx.beginPath();
+    ctx.moveTo(0, s * 0.9);
+    ctx.bezierCurveTo(-s * 1.5, s * 0.1, -s * 1.35, -s * 1.05, 0, -s * 0.35);
+    ctx.bezierCurveTo(s * 1.35, -s * 1.05, s * 1.5, s * 0.1, 0, s * 0.9);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  _drawVfxSparkle(ctx, x, y, size, color, alpha = 1) {
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.translate(x, y);
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    const inner = size * 0.22;
+    for (let i = 0; i < 8; i++) {
+      const a = (i * Math.PI) / 4;
+      const r = i % 2 === 0 ? size : inner;
+      if (i === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+      else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  _updateVfxBillboard(t, dt, activeKey) {
+    if (!this.vfxSprite || !this.vfxCtx || !this.vfxTexture) return;
+    if (activeKey && activeKey !== "neutral") {
+      this.vfxEmotion = activeKey;
+      this.vfxAlpha = Math.min(1, this.vfxAlpha + dt * 4.5);
+    } else {
+      this.vfxAlpha = Math.max(0, this.vfxAlpha - dt * 3.5);
+    }
+    this.vfxSprite.material.opacity = this.vfxAlpha;
+    if (this.vfxAlpha <= 0.01) return;
+
+    const ctx = this.vfxCtx;
+    ctx.clearRect(0, 0, 256, 256);
+    const emo = this.vfxEmotion;
+
+    if (emo === "shy") {
+      const pulse = 0.8 + Math.sin(t * 4.5) * 0.2;
+      const drawBlush = (cx, cy) => {
+        const g = ctx.createRadialGradient(cx, cy, 2, cx, cy, 28);
+        g.addColorStop(0, `rgba(255, 86, 128, ${0.65 * pulse})`);
+        g.addColorStop(1, "rgba(255, 130, 165, 0)");
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, 28, 16, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = `rgba(245, 72, 112, ${0.78 * pulse})`;
+        ctx.lineWidth = 2.6;
+        ctx.lineCap = "round";
+        for (let i = -1; i <= 1; i++) {
+          ctx.beginPath();
+          ctx.moveTo(cx + i * 9 - 3, cy + 5);
+          ctx.lineTo(cx + i * 9 + 3, cy - 5);
+          ctx.stroke();
+        }
+      };
+      drawBlush(92, 146);
+      drawBlush(164, 146);
+    } else if (emo === "angry") {
+      const pulse = 1 + Math.sin(t * 11) * 0.14;
+      ctx.save();
+      ctx.translate(194, 62);
+      ctx.scale(pulse, pulse);
+      for (const [col, lw] of [["rgba(255,255,255,0.92)", 8], ["#ff2d42", 4]]) {
+        ctx.strokeStyle = col;
+        ctx.lineWidth = lw;
+        ctx.lineCap = "round";
+        for (let i = 0; i < 4; i++) {
+          ctx.save();
+          ctx.rotate((i * Math.PI) / 2);
+          ctx.beginPath();
+          ctx.moveTo(6, -15);
+          ctx.quadraticCurveTo(5, -5, 15, -6);
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+      ctx.restore();
+      for (let i = 0; i < 2; i++) {
+        const p = (t * 1.1 + i * 0.5) % 1;
+        ctx.save();
+        ctx.globalAlpha = (1 - p) * 0.85;
+        ctx.fillStyle = "#fff1f2";
+        ctx.beginPath();
+        ctx.arc(i === 0 ? 58 : 212, 74 - p * 36, 9 + p * 8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    } else if (emo === "love") {
+      const cols = ["#ff5c8a", "#ff8fab", "#f43f5e", "#ffb3c6"];
+      for (let i = 0; i < 4; i++) {
+        const p = (t * 0.52 + i * 0.25) % 1;
+        const side = i % 2 === 0 ? -1 : 1;
+        const hx = 128 + side * (62 + (i % 2) * 18) + Math.sin(p * 6 + i) * 10;
+        const hy = 148 - p * 110;
+        const a = p < 0.2 ? p / 0.2 : p > 0.75 ? (1 - p) / 0.25 : 1;
+        this._drawVfxHeart(ctx, hx, hy, 22 + (i % 2) * 8, cols[i], a);
+      }
+    } else if (emo === "happy" || emo === "wave" || emo === "wink") {
+      this._drawVfxSparkle(ctx, 56, 76, 16 + Math.sin(t * 6) * 4, "#ffe066", 0.95);
+      this._drawVfxSparkle(ctx, 200, 68, 18 + Math.cos(t * 5.5) * 4, "#ff99c8", 0.95);
+      if (emo === "wink") this._drawVfxHeart(ctx, 198, 96, 22, "#ff6b9d", 0.95);
+    } else if (emo === "sultry") {
+      const p = (t * 0.36) % 1;
+      this._drawVfxHeart(ctx, 196, 98 - p * 54, 20, "#e11d48", 1 - p);
+      this._drawVfxSparkle(ctx, 60, 88, 14 + Math.sin(t * 3.8) * 3, "#f6c8a8", 0.9);
+    } else if (emo === "surprised") {
+      ctx.save();
+      ctx.translate(198, 62);
+      ctx.strokeStyle = "#ffe066";
+      ctx.lineWidth = 4.5;
+      ctx.lineCap = "round";
+      [-0.95, -0.45, 0.05, 0.52].forEach((a, i) => {
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a) * 10, Math.sin(a) * 10);
+        ctx.lineTo(Math.cos(a) * (i % 2 === 0 ? 34 : 26), Math.sin(a) * (i % 2 === 0 ? 34 : 26));
+        ctx.stroke();
+      });
+      ctx.restore();
+    } else if (emo === "thinking") {
+      const qy = Math.sin(t * 3.0) * 6;
+      ctx.save();
+      ctx.translate(194, 62 + qy);
+      ctx.strokeStyle = "#93c5fd";
+      ctx.lineWidth = 5;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.arc(0, -10, 12, Math.PI * 1.05, Math.PI * 0.18, false);
+      ctx.quadraticCurveTo(4, 4, 0, 10);
+      ctx.stroke();
+      ctx.fillStyle = "#93c5fd";
+      ctx.beginPath();
+      ctx.arc(0, 20, 3.8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    } else if (emo === "sad") {
+      ctx.strokeStyle = "rgba(112, 138, 210, 0.85)";
+      ctx.lineWidth = 4;
+      ctx.lineCap = "round";
+      [54, 70, 186, 202].forEach((lx, i) => {
+        const d = ((t * 0.4 + i * 0.25) % 1) * 18;
+        ctx.beginPath();
+        ctx.moveTo(lx, 42 + d);
+        ctx.lineTo(lx, 90 + d);
+        ctx.stroke();
+      });
+    } else if (emo === "action") {
+      this._drawVfxSparkle(ctx, 200, 74, 18 + Math.sin(t * 8) * 4, "#fb7185", 0.95);
+    }
+
+    this.vfxTexture.needsUpdate = true;
   }
 
   _updateCameraFraming() {
@@ -813,22 +1062,44 @@ class AkenoVTuber3DEngine {
       const pose = POSE_DEFS[activeKey] || POSE_DEFS.neutral;
       const blend = Math.min(1, dt * 6.5);
       this.popImpulse *= Math.pow(0.002, dt);
+      const spGesture = this._updateSpeakingGesture(now);
+      this._updateVfxBillboard(t, dt, activeKey);
 
       if (this.isStaticMesh) {
-        // ---- Procedural Half-Body GLB Animation + Dynamic Emotion Rim Lighting ----
+        // ---- Procedural Half-Body GLB Animation + Multi-Gesture Speech + Dynamic Rim Lighting ----
         const b = pose.body || { pitch: 0, yaw: 0, roll: 0, y: 0, z: 0 };
         const breathY = Math.sin(t * 2.0) * 0.008;
         const breathScale = 1 + Math.sin(t * 2.0) * 0.006;
-        const talkBob = this.isSpeaking ? Math.abs(Math.sin(t * 13.0)) * this.audioVolume * 0.018 : 0;
-        const talkTilt = this.isSpeaking ? Math.sin(t * 6.5) * this.audioVolume * 3.2 : 0;
         const bounceY = pose.bounce ? Math.abs(Math.sin(t * 5.2)) * 0.022 : 0;
         const waveRoll = b.swayWave ? Math.sin(t * 5.8) * 3.4 : 0;
+        const shiverX = b.shiver ? Math.sin(t * 28) * 1.4 : 0;
 
-        const targetPitch = (b.pitch + this.pointerNorm.y * 4.5) * DEG;
-        const targetYaw = this.userYaw + (b.yaw + this.pointerNorm.x * 9.0 + Math.sin(t * 0.72) * 3.2) * DEG;
-        const targetRoll = (b.roll + waveRoll + talkTilt + Math.sin(t * 0.9) * 1.4) * DEG;
-        const targetY = this.waistY + b.y + breathY + talkBob + bounceY + this.popImpulse * 0.03;
-        const targetZ = b.z;
+        let gPitch = 0, gYaw = 0, gRoll = 0, gY = 0, gZ = 0;
+        if (this.isSpeaking) {
+          const v = this.audioVolume;
+          if (spGesture === "nod_affirm") {
+            gPitch = Math.sin(t * 9.5) * (2.5 + v * 5.5);
+            gY = Math.abs(Math.sin(t * 9.5)) * v * 0.014;
+          } else if (spGesture === "tilt_left") {
+            gRoll = -5.5 - v * 2.2;
+            gYaw = -6.0;
+          } else if (spGesture === "tilt_right") {
+            gRoll = 5.5 + v * 2.2;
+            gYaw = 6.0;
+          } else if (spGesture === "lean_close") {
+            gZ = 0.045 + v * 0.015;
+            gPitch = 3.0;
+          } else if (spGesture === "bounce_lively") {
+            gY = Math.abs(Math.sin(t * 13.0)) * (0.01 + v * 0.022);
+            gRoll = Math.sin(t * 6.5) * (2.2 + v * 3.4);
+          }
+        }
+
+        const targetPitch = (b.pitch + gPitch + this.pointerNorm.y * 4.5) * DEG;
+        const targetYaw = this.userYaw + (b.yaw + gYaw + this.pointerNorm.x * 9.0 + Math.sin(t * 0.72) * 3.2) * DEG;
+        const targetRoll = (b.roll + waveRoll + shiverX + gRoll + Math.sin(t * 0.9) * 1.4) * DEG;
+        const targetY = this.waistY + b.y + breathY + gY + bounceY + this.popImpulse * 0.03;
+        const targetZ = b.z + gZ;
 
         const s = Math.min(1, dt * 6.0);
         this.staticRot.pitch += (targetPitch - this.staticRot.pitch) * s;
@@ -866,12 +1137,34 @@ class AkenoVTuber3DEngine {
         this.pivotGroup.rotation.y += (this.userYaw + swayYaw - this.pivotGroup.rotation.y) * Math.min(1, dt * 8);
 
         this._applyBoneWorldEuler("Spine1", (pose.spine?.pitch || 0) + Math.sin(t * 2.0) * 1.4, 0, (pose.spine?.roll || 0) + Math.sin(t * 0.9) * 1.2, blend);
-        const talkNod = this.isSpeaking ? Math.sin(t * 9.5) * this.audioVolume * 3.5 : 0;
-        this._applyBoneWorldEuler("Head", (pose.head?.pitch || 0) + this.pointerNorm.y * 4.5 + talkNod, (pose.head?.yaw || 0) + this.pointerNorm.x * 7.5, (pose.head?.roll || 0) + Math.sin(t * 0.85) * 1.8, blend);
+        let hPitch = 0, hYaw = 0, hRoll = 0;
+        let effArmL = pose.armL;
+        let effArmR = pose.armR;
+        if (this.isSpeaking) {
+          const v = this.audioVolume;
+          if (spGesture === "nod_affirm") {
+            hPitch = Math.sin(t * 9.5) * (2.5 + v * 5.0);
+            effArmR = { raise: 36 + v * 16, fwd: 28, elbow: 62 };
+          } else if (spGesture === "tilt_left") {
+            hRoll = -7.0;
+            hYaw = -5.0;
+          } else if (spGesture === "tilt_right") {
+            hRoll = 7.0;
+            hYaw = 5.0;
+          } else if (spGesture === "lean_close") {
+            hPitch = 4.0;
+            effArmL = { raise: 30 + v * 12, fwd: 26, elbow: 58 };
+            effArmR = { raise: 30 + v * 12, fwd: 26, elbow: 58 };
+          } else if (spGesture === "bounce_lively") {
+            hRoll = Math.sin(t * 7.2) * (3.0 + v * 3.5);
+            effArmR = { raise: 52 + Math.sin(t * 6.0) * 10, fwd: 34, elbow: 84 };
+          }
+        }
+        this._applyBoneWorldEuler("Head", (pose.head?.pitch || 0) + hPitch + this.pointerNorm.y * 4.5, (pose.head?.yaw || 0) + hYaw + this.pointerNorm.x * 7.5, (pose.head?.roll || 0) + hRoll + Math.sin(t * 0.85) * 1.8, blend);
         this._applyBoneWorldEuler("Eye.L", (pose.eyeGaze?.y || 0) + this.pointerNorm.y * 4.0, (pose.eyeGaze?.x || 0) + this.pointerNorm.x * 6.0, 0, Math.min(1, dt * 10));
         this._applyBoneWorldEuler("Eye.R", (pose.eyeGaze?.y || 0) + this.pointerNorm.y * 4.0, (pose.eyeGaze?.x || 0) + this.pointerNorm.x * 6.0, 0, Math.min(1, dt * 10));
-        this._poseArm("L", pose.armL, t, blend);
-        this._poseArm("R", pose.armR, t, blend);
+        this._poseArm("L", effArmL, t, blend);
+        this._poseArm("R", effArmR, t, blend);
 
         let autoBlink = 0;
         const eyesForced = (pose.morphs?.blinkboth || 0) > 0.25 || (pose.morphs?.blinkl || 0) > 0.5 || (pose.morphs?.blinkr || 0) > 0.5;
@@ -921,6 +1214,8 @@ class AkenoVTuber3DEngine {
     this.canvas.removeEventListener("mousedown", this._onMouseDown);
     this.canvas.removeEventListener("dblclick", this._onDblRight);
     try {
+      this.vfxTexture?.dispose();
+      this.vfxSprite?.material?.dispose();
       this.renderer.dispose();
     } catch (_) {}
   }
