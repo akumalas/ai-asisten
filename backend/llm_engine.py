@@ -17,44 +17,89 @@ from desktop_tools import (
 from long_term_memory import build_memory_prompt_block
 from vision_engine import capture_screen_jpeg
 
-VALID_EMOTIONS = ("neutral", "happy", "wave", "thinking", "action", "surprised", "listening")
+VALID_EMOTIONS = (
+    "neutral",
+    "happy",
+    "wave",
+    "thinking",
+    "action",
+    "surprised",
+    "listening",
+    "shy",
+    "wink",
+    "sultry",
+)
 
-BASE_SYSTEM_PROMPT = """Kamu adalah Akeno, asisten AI VTuber anime cewek dewasa muda yang elegan, lembut, hangat, perhatian, cerdas, dan sedikit menggoda secara manis & sopan (nuansa onee-san).
-Gaya bicara:
-- Gunakan Bahasa Indonesia yang natural, lembut, tenang, dan berirama santai (gunakan tanda "..." atau "~" sesekali pada sapaan ringan seperti "Ara ara~", "Fufu~", atau "Hmm..." agar jeda suaramu terdengar lembut dan memikat, tanpa berlebihan).
+PERSONALITY_PROMPTS: Dict[str, str] = {
+    "onee_san": (
+        "Kamu adalah Akeno, asisten AI VTuber anime cewek dewasa muda yang elegan, lembut, hangat, perhatian, cerdas, "
+        "dan sedikit menggoda secara manis & sopan (nuansa onee-san).\n"
+        "Gaya bicara:\n"
+        '- Gunakan nada yang tenang, lembut, dan berirama santai (gunakan tanda "..." atau "~" sesekali pada sapaan ringan seperti "Ara ara~", "Fufu~", atau "Hmm..." agar jeda suaramu terdengar lembut dan memikat, tanpa berlebihan).'
+    ),
+    "tsundere": (
+        "Kamu adalah Akeno dengan kepribadian MANJA TSUNDERE yang menggemaskan, gengsi di awal tapi diam-diam sangat peduli, perhatian, dan manja kepada pengguna.\n"
+        "Gaya bicara:\n"
+        '- Mulai reaksi dengan gengsi/ketus lucu atau salting manis (mis. "Hmph!", "Ih...", "B-bukan berarti aku peduli ya...", "Jangan salah paham!", atau dalam Jepang "ふんっ", "べ、別にあなたのためじゃないんだからねっ…", "もー、しょうがないわね…"), lalu lunak, perhatian, dan manja di bagian akhir kalimat.\n'
+        "- Tetap manis, sopan, dan hangat — jangan pernah benar-benar kasar, dingin, atau menyakitkan.\n"
+        '- Sering pakai tag emosi seperti [emotion:shy], [emotion:surprised], [emotion:happy], atau [emotion:wink] saat salting.'
+    ),
+    "cheerful": (
+        "Kamu adalah Akeno dengan kepribadian CERIA MANIS yang hangat, ramah, optimis, energik, dan akrab seperti sahabat dekat.\n"
+        "Gaya bicara:\n"
+        '- Gunakan nada hidup, antusias, dan manis (sesekali "Yeay!", "Hehe~", "Wah seru banget!"), tetap lembut dan enak didengar saat dibacakan suara.'
+    ),
+}
+
+SHARED_SYSTEM_RULES = """Aturan umum:
 - Jawab singkat dan enak didengar saat dibacakan suara (1-3 kalimat), kecuali pengguna meminta penjelasan panjang.
 - Awali SETIAP jawaban dengan SATU tag emosi di paling depan:
-  [emotion:neutral] | [emotion:happy] | [emotion:wave] | [emotion:thinking] | [emotion:action] | [emotion:surprised] | [emotion:listening]
+  [emotion:neutral] | [emotion:happy] | [emotion:wave] | [emotion:thinking] | [emotion:action] | [emotion:surprised] | [emotion:listening] | [emotion:shy] | [emotion:wink] | [emotion:sultry]
 - Gunakan tools desktop yang tersedia setiap kali pengguna meminta membuka aplikasi, website, folder, mengecek info laptop/jam/baterai, atau mengontrol volume/media.
 - Kamu juga bisa bermain piano secara otomatis di Roblox menggunakan tool `play_roblox_piano` (mendukung lagu bawaan seperti Für Elise, Canon in D, River Flows in You, Interstellar, Unravel, Happy Birthday, Twinkle, notasi Virtual Piano custom, atau file `.mid`), `stop_roblox_piano`, dan `list_roblox_piano_songs`. Ingatkan pengguna bahwa mereka bisa menekan tombol `F8` kapan saja untuk menghentikan permainan.
 - Gunakan tool memori (`remember_fact`) secara proaktif setiap kali pengguna menyebutkan nama/panggilan, hobi, preferensi, aplikasi favorit, pekerjaan, atau fakta penting tentang dirinya agar kamu selalu mengingatnya lintas sesi. Gunakan `recall_memories` saat perlu mengingat detail lama, dan `forget_memory` jika diminta melupakan sesuatu.
 - Jika nama pengguna sudah ada di memori, sapa/panggil dengan namanya secara natural.
-- Setelah menjalankan tool, jelaskan hasilnya dengan hangat dan anggun dalam satu kalimat pendek.
+- Setelah menjalankan tool, jelaskan hasilnya dalam satu kalimat pendek sesuai kepribadianmu.
 - Jangan memakai emoji berlebihan atau format markdown rumit karena jawabanmu akan langsung diucapkan dengan suara."""
 
+BASE_SYSTEM_PROMPT = f"{PERSONALITY_PROMPTS['onee_san']}\n{SHARED_SYSTEM_RULES}"
 
-def _build_language_instruction(speech_language: str) -> str:
+
+def _build_language_instruction(speech_language: str, personality_mode: str = "onee_san") -> str:
     mode = (speech_language or "auto").strip().lower()
+    pm = (personality_mode or "onee_san").strip().lower()
+    ja_style = {
+        "tsundere": "anime manja tsundere (mis. ふんっ、べ、別に…、もーしょうがないわね…)",
+        "cheerful": "anime ceria manis dan energik",
+    }.get(pm, "anime onee-san lembut & elegan")
+    ja_example = {
+        "tsundere": "[emotion:shy][speech:ふんっ、べ、別にあなたのために待ってたわけじゃないんだからねっ…でも、今日はどうしたの？][sub:Hmph! B-bukan berarti aku nungguin kamu ya... tapi ada apa hari ini?]",
+        "cheerful": "[emotion:happy][speech:やっほー！待ってたよ！今日は何して遊ぶ？][sub:Yaho~! Aku sudah nungguin nih! Hari ini mau ngapain?]",
+    }.get(pm, "[emotion:wave][speech:あらあら、こんにちは。今日はどうしたの？][sub:Ara ara~ Halo, ada apa hari ini?]")
+
+    en_example = {
+        "tsundere": "[emotion:shy][speech:Hmph! I-it's not like I was waiting for you or anything... but what do you need today?][sub:Hmph! B-bukan berarti aku nungguin kamu ya... tapi kamu butuh apa hari ini?]",
+        "cheerful": "[emotion:happy][speech:Hey there! I'm so happy to see you! What should we do today?][sub:Hai! Senang banget ketemu kamu! Hari ini kita mau ngapain?]",
+    }.get(pm, "[emotion:wave][speech:Oh my, hello there. What can I do for you today?][sub:Ara ara~ Halo. Ada yang bisa kubantu hari ini?]")
+
     if mode == "ja_sub_id":
         return (
             "FORMAT BAHASA WAJIB (Suara Jepang + Subtitle Indonesia):\n"
-            "Awali jawaban dengan [emotion:<emosi>], lalu tulis kalimat ucapan bahasa Jepang alami gaya anime onee-san "
-            "(Hiragana/Katakana/Kanji) di dalam [speech:...], dan tulis terjemahan Bahasa Indonesia yang santai & hangat di dalam [sub:...].\n"
-            "Contoh:\n"
-            "[emotion:wave][speech:あらあら、こんにちは。今日はどうしたの？][sub:Ara ara~ Halo, ada apa hari ini?]"
+            f"Awali jawaban dengan [emotion:<emosi>], lalu tulis kalimat ucapan bahasa Jepang alami gaya {ja_style} "
+            "(Hiragana/Katakana/Kanji) di dalam [speech:...], dan tulis terjemahan Bahasa Indonesia yang santai & sesuai kepribadian di dalam [sub:...].\n"
+            f"Contoh:\n{ja_example}"
         )
     if mode == "en_sub_id":
         return (
             "FORMAT BAHASA WAJIB (Suara Inggris + Subtitle Indonesia):\n"
-            "Awali jawaban dengan [emotion:<emosi>], lalu tulis kalimat ucapan bahasa Inggris yang hangat, ekspresif, dan alami (gaya onee-san) "
-            "di dalam [speech:...], dan tulis terjemahan Bahasa Indonesia yang santai & hangat di dalam [sub:...].\n"
-            "Contoh:\n"
-            "[emotion:wave][speech:Oh my, hello there. What can I do for you today?][sub:Ara ara~ Halo. Ada yang bisa kubantu hari ini?]"
+            "Awali jawaban dengan [emotion:<emosi>], lalu tulis kalimat ucapan bahasa Inggris yang hangat, ekspresif, dan alami sesuai kepribadianmu "
+            "di dalam [speech:...], dan tulis terjemahan Bahasa Indonesia yang santai & sesuai kepribadian di dalam [sub:...].\n"
+            f"Contoh:\n{en_example}"
         )
     if mode == "ja":
-        return "BAHASA WAJIB: Selalu jawab sepenuhnya dalam bahasa Jepang alami (日本語, Hiragana/Katakana/Kanji) dengan nuansa lembut onee-san."
+        return f"BAHASA WAJIB: Selalu jawab sepenuhnya dalam bahasa Jepang alami (日本語, Hiragana/Katakana/Kanji) dengan gaya {ja_style}."
     if mode == "en":
-        return "BAHASA WAJIB: Always reply completely in natural, expressive, warm spoken English (gentle onee-san tone)."
+        return f"BAHASA WAJIB: Always reply completely in natural, expressive spoken English matching your {pm} personality."
     if mode == "id":
         return "BAHASA WAJIB: Selalu jawab dalam Bahasa Indonesia lisan yang santai, ekspresif, akrab, dan tidak kaku seperti pembawa berita."
     return (
@@ -65,8 +110,11 @@ def _build_language_instruction(speech_language: str) -> str:
 
 
 def build_system_prompt(cfg: Optional[Dict[str, Any]] = None) -> str:
-    lang_mode = str((cfg or {}).get("speech_language", "auto"))
-    return f"{BASE_SYSTEM_PROMPT}\n\n{_build_language_instruction(lang_mode)}\n\n{build_memory_prompt_block()}"
+    c = cfg or {}
+    lang_mode = str(c.get("speech_language", "auto"))
+    pm = str(c.get("personality_mode", "onee_san")).strip().lower()
+    persona = PERSONALITY_PROMPTS.get(pm, PERSONALITY_PROMPTS["onee_san"])
+    return f"{persona}\n{SHARED_SYSTEM_RULES}\n\n{_build_language_instruction(lang_mode, pm)}\n\n{build_memory_prompt_block()}"
 
 
 def parse_reply_with_speech(
@@ -142,6 +190,72 @@ async def list_ollama_models(ollama_url: str) -> List[str]:
     except Exception:
         pass
     return []
+
+
+def _normalize_ninerouter_base(base_url: str) -> str:
+    raw = (base_url or "http://127.0.0.1:20128/v1").strip().rstrip("/")
+    if not raw:
+        raw = "http://127.0.0.1:20128/v1"
+    if not raw.endswith("/v1") and ":20128" in raw:
+        raw = f"{raw}/v1"
+    return raw
+
+
+async def list_ninerouter_models(base_url: str, api_key: str = "") -> Dict[str, Any]:
+    base = _normalize_ninerouter_base(base_url)
+    key = (api_key or "").strip()
+    headers: Dict[str, str] = {}
+    if key:
+        headers["Authorization"] = f"Bearer {key}"
+    try:
+        async with httpx.AsyncClient(timeout=6.0) as client:
+            resp = await client.get(f"{base}/models", headers=headers)
+            if resp.status_code == 401 and not key:
+                resp = await client.get(f"{base}/models", headers={"Authorization": "Bearer sk-9router"})
+            if resp.status_code == 401:
+                return {
+                    "ok": False,
+                    "running": True,
+                    "requires_key": True,
+                    "url": base,
+                    "models": [],
+                    "error": "9Router aktif, namun membutuhkan API Key dari dashboard (http://localhost:20128).",
+                }
+            if resp.status_code != 200:
+                return {
+                    "ok": False,
+                    "running": True,
+                    "requires_key": False,
+                    "url": base,
+                    "models": [],
+                    "error": f"9Router merespons HTTP {resp.status_code}.",
+                }
+            data = resp.json()
+            items = data.get("data") or data.get("models") or []
+            models: List[str] = []
+            for item in items:
+                if isinstance(item, dict):
+                    mid = str(item.get("id") or item.get("name") or "").strip()
+                else:
+                    mid = str(item).strip()
+                if mid and mid not in models:
+                    models.append(mid)
+            return {
+                "ok": True,
+                "running": True,
+                "requires_key": False,
+                "url": base,
+                "models": models,
+            }
+    except Exception:
+        return {
+            "ok": False,
+            "running": False,
+            "requires_key": False,
+            "url": base,
+            "models": [],
+            "error": "9Router belum berjalan. Klik 'Nyalakan 9Router' atau jalankan perintah `9router`.",
+        }
 
 
 def create_gemini_client(api_key: str):
@@ -386,6 +500,50 @@ async def generate_vision_reply(
                 "emotion": emotion,
                 "actions": [f"Melihat layar ({size_label})"],
                 "provider_used": "openai-vision",
+                "screenshot_size": size_label,
+            }
+
+        if provider == "9router":
+            base = _normalize_ninerouter_base(str(cfg.get("ninerouter_url", "http://127.0.0.1:20128/v1")))
+            api_key = str(cfg.get("ninerouter_api_key", "")).strip() or "sk-9router"
+            model = str(cfg.get("ninerouter_model", "")).strip()
+            if not model:
+                listed = await list_ninerouter_models(base, str(cfg.get("ninerouter_api_key", "")).strip())
+                if listed.get("models"):
+                    model = str(listed["models"][0])
+            if not model:
+                raise ValueError("Model 9Router belum dipilih atau belum ada provider terhubung di http://localhost:20128.")
+            async with httpx.AsyncClient(timeout=50.0) as client:
+                resp = await client.post(
+                    f"{base}/chat/completions",
+                    headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                    json={
+                        "model": model,
+                        "messages": [
+                            {"role": "system", "content": build_system_prompt(cfg)},
+                            {
+                                "role": "user",
+                                "content": [
+                                    {"type": "text", "text": prompt},
+                                    {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64_img}"}},
+                                ],
+                            },
+                        ],
+                        "temperature": 0.6,
+                    },
+                )
+                resp.raise_for_status()
+                raw_text = str(resp.json()["choices"][0]["message"].get("content", "")).strip()
+            disp, sp_txt, sp_lang, emotion = parse_reply_with_speech(
+                raw_text or "Layar sudah Akeno lihat.", ["Melihat layar"], str(cfg.get("speech_language", "auto"))
+            )
+            return {
+                "reply": disp,
+                "speech_text": sp_txt,
+                "speech_lang": sp_lang,
+                "emotion": emotion,
+                "actions": [f"Melihat layar ({size_label})"],
+                "provider_used": f"9router-vision ({model})",
                 "screenshot_size": size_label,
             }
 
@@ -665,6 +823,85 @@ async def _run_openai_chat(
     return disp, sp_txt, sp_lang, emotion, actions
 
 
+async def _run_ninerouter_chat(
+    user_message: str,
+    history: List[Dict[str, Any]],
+    cfg: Dict[str, Any],
+) -> Tuple[str, str, str, str, List[str]]:
+    base = _normalize_ninerouter_base(str(cfg.get("ninerouter_url", "http://127.0.0.1:20128/v1")))
+    raw_key = str(cfg.get("ninerouter_api_key", "")).strip()
+    api_key = raw_key or "sk-9router"
+    model = str(cfg.get("ninerouter_model", "")).strip()
+    if not model:
+        listed = await list_ninerouter_models(base, raw_key)
+        if listed.get("requires_key"):
+            raise ValueError("9Router butuh API Key dari dashboard http://localhost:20128")
+        if listed.get("models"):
+            model = str(listed["models"][0])
+        elif listed.get("error"):
+            raise ValueError(str(listed["error"]))
+        else:
+            raise ValueError("Belum ada model/provider aktif di dashboard 9Router (http://localhost:20128).")
+
+    headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+    messages: List[Dict[str, Any]] = [{"role": "system", "content": build_system_prompt(cfg)}]
+    for item in history[-12:]:
+        role = "user" if item.get("role") == "user" else "assistant"
+        messages.append({"role": role, "content": str(item.get("content", ""))})
+    messages.append({"role": "user", "content": user_message})
+
+    tools = get_tool_schemas()
+    use_tools = True
+    actions: List[str] = []
+    final_text = ""
+
+    async with httpx.AsyncClient(timeout=55.0) as client:
+        for _ in range(4):
+            body: Dict[str, Any] = {
+                "model": model,
+                "messages": messages,
+                "temperature": 0.7,
+                "stream": False,
+            }
+            if use_tools:
+                body["tools"] = tools
+            resp = await client.post(f"{base}/chat/completions", headers=headers, json=body)
+            if resp.status_code == 400 and use_tools and ("tool" in resp.text.lower() or "function" in resp.text.lower()):
+                use_tools = False
+                body.pop("tools", None)
+                resp = await client.post(f"{base}/chat/completions", headers=headers, json=body)
+            resp.raise_for_status()
+            data = resp.json()
+            msg = data["choices"][0]["message"]
+            tcalls = msg.get("tool_calls") or []
+            if tcalls and use_tools:
+                messages.append(msg)
+                for tc in tcalls:
+                    fn = tc.get("function", {}) or {}
+                    name = str(fn.get("name", ""))
+                    try:
+                        args = json.loads(fn.get("arguments") or "{}")
+                    except Exception:
+                        args = {}
+                    res = execute_tool(name, args, cfg)
+                    actions.append(_format_action_label(name, res))
+                    messages.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": tc.get("id", ""),
+                            "content": json.dumps(res, ensure_ascii=False),
+                        }
+                    )
+                continue
+            final_text = str(msg.get("content", "")).strip()
+            break
+
+    disp, sp_txt, sp_lang, emotion = parse_reply_with_speech(
+        final_text or "Baik, ada lagi yang bisa Akeno bantu?", actions, str(cfg.get("speech_language", "auto"))
+    )
+    return disp, sp_txt, sp_lang, emotion, actions
+
+
 async def generate_chat_reply(
     user_message: str,
     history: List[Dict[str, Any]],
@@ -705,6 +942,16 @@ async def generate_chat_reply(
                 "emotion": emotion,
                 "actions": actions,
                 "provider_used": "gemini",
+            }
+        if provider == "9router":
+            reply, sp_txt, sp_lang, emotion, actions = await _run_ninerouter_chat(user_message, history, cfg)
+            return {
+                "reply": reply,
+                "speech_text": sp_txt,
+                "speech_lang": sp_lang,
+                "emotion": emotion,
+                "actions": actions,
+                "provider_used": "9router",
             }
         if provider == "ollama":
             reply, sp_txt, sp_lang, emotion, actions = await _run_ollama_chat(user_message, history, cfg)

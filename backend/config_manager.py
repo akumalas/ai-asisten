@@ -15,9 +15,13 @@ _lock = threading.Lock()
 
 DEFAULT_CONFIG: Dict[str, Any] = {
     "assistant_name": "Akeno",
-    "provider": "gemini",  # "gemini" | "ollama" | "openai"
+    "personality_mode": "onee_san",  # "onee_san" | "tsundere" | "cheerful"
+    "provider": "gemini",  # "gemini" | "9router" | "ollama" | "openai"
     "gemini_api_key": "",
     "gemini_model": "gemini-3.8-flash",
+    "ninerouter_url": "http://127.0.0.1:20128/v1",
+    "ninerouter_api_key": "",
+    "ninerouter_model": "",
     "ollama_url": "http://127.0.0.1:11434",
     "ollama_model": "llama3.2",
     "openai_api_key": "",
@@ -45,7 +49,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "clean_mode": False,
 }
 
-SECRET_KEYS = ("gemini_api_key", "openai_api_key")
+SECRET_KEYS = ("gemini_api_key", "openai_api_key", "ninerouter_api_key")
 
 
 def _mask_secret(value: str) -> str:

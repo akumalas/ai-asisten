@@ -231,6 +231,220 @@ def apply_vocal_mastering_mp3(mp3_bytes: bytes, cal: Dict[str, Any]) -> bytes:
     return mp3_bytes
 
 
+_OPENER_RE = re.compile(
+    r"^(?:ara\s*ara|fufu+|huhu+|hmm+|hm|ah|eh|wah|oh\s+my|my\s+my|あらあら|ふふっ?|うふふ|ねえ|ねぇ|あら)\b[\s,\.~!…！。、]*$",
+    flags=re.IGNORECASE,
+)
+
+_TSUNDERE_HUFF_RE = re.compile(
+    r"^(?:hmph|ih|dih|e-?eh|b-?bukan|baka|ふんっ?|べ、別に|もうっ?|もー|えっ?)\b[\s,\.~!…！。、]*$",
+    flags=re.IGNORECASE,
+)
+
+
+def _split_expressive_clauses(text: str) -> List[str]:
+    """Split text into natural spoken clauses keeping punctuation so each gets tailored intonation."""
+    t = (text or "").strip()
+    if not t:
+        return []
+
+    # Separate leading playful openers or tsundere huffs like "Ara ara, ..." / "Hmph!" / "ふんっ、"
+    clauses: List[str] = []
+    lead = re.match(
+        r"^((?:ara\s*ara|fufu+|huhu+|hmm+|oh\s+my|my\s+my|hmph|ih|dih|ふんっ?|もうっ?|もー|あらあら|ふふっ?|うふふ)[\s,\.~…、！!。]*)(.+)$",
+        t,
+        flags=re.IGNORECASE,
+    )
+    if lead:
+        op = lead.group(1).strip()
+        rest = lead.group(2).strip()
+        if op and rest:
+            clauses.append(op)
+            t = rest
+
+    # Split on sentence-ending punctuation & ellipses (Latin + Japanese)
+    parts = re.split(r"(?<=[?!？！。])\s+|(?<=\.{3})\s+", t)
+    for p in parts:
+        p = p.strip()
+        if not p:
+            continue
+        # Further split Japanese sentences with no spaces after 。？！
+        sub_parts = re.split(r"(?<=[。？！])(?=\S)", p)
+        for sp in sub_parts:
+            sp = sp.strip()
+            if sp:
+                clauses.append(sp)
+
+    # Cap clause count to keep latency snappy on long replies
+    if len(clauses) > 6:
+        merged = clauses[:5] + [" ".join(clauses[5:])]
+        clauses = merged
+    return clauses or [t]
+
+
+def _clause_prosody(
+    clause: str,
+    idx: int,
+    total: int,
+    emotion: str,
+    eff_lang: str,
+    base_rate: int,
+    base_pitch: int,
+    rvc_mode: bool = True,
+    personality_mode: str = "onee_san",
+) -> Tuple[str, str, int]:
+    """Compute natural (rate_str, pitch_str, trailing_pause_ms) for a single spoken clause."""
+    er, ep = EMOTION_MODULATION.get((emotion or "neutral").lower(), (0, 0))
+    pm = (personality_mode or "onee_san").strip().lower()
+    lang_rate_adj = -3 if eff_lang == "ja" else (-2 if eff_lang == "en" else -2)
+    c_strip = clause.strip()
+
+    rate_adj = base_rate + er + lang_rate_adj + (2 if pm == "tsundere" else 0)
+    pitch_adj = base_pitch + ep + (2 if pm == "tsundere" else 0)
+    pause_ms = 160
+
+    if _TSUNDERE_HUFF_RE.match(c_strip):
+        rate_adj += 4
+        pitch_adj += 5
+        pause_ms = 180
+    elif _OPENER_RE.match(c_strip):
+        rate_adj -= 6
+        pitch_adj -= 3
+        pause_ms = 210
+    elif c_strip.endswith(("?", "？")):
+        rate_adj += 2
+        pitch_adj += 6
+        pause_ms = 220
+    elif c_strip.endswith(("!", "！")):
+        rate_adj += 3
+        pitch_adj += 5
+        pause_ms = 200
+    elif c_strip.endswith(("...", "…")):
+        rate_adj -= 4
+        pitch_adj -= 2
+        pause_ms = 230
+    elif total > 1:
+        # Subtle conversational alternation so multi-sentence statements feel alive
+        pitch_adj += 1 if (idx % 2 == 0) else -1
+        pause_ms = 160
+
+    if idx == total - 1:
+        pause_ms = 0
+
+    if rvc_mode:
+        r_str = f"{max(-20, min(14, rate_adj)):+d}%"
+        p_str = f"{max(-12, min(12, pitch_adj)):+d}Hz"
+    else:
+        r_str = f"{max(-28, min(18, rate_adj)):+d}%"
+        p_str = f"{max(-18, min(14, pitch_adj)):+d}Hz"
+    return r_str, p_str, pause_ms
+
+
+def _stitch_mp3_clauses_to_mp3(segments: List[Tuple[bytes, int]]) -> bytes:
+    """Decode MP3 clause buffers to 24kHz mono PCM, add tiny 6ms anti-click ramps & natural pauses, encode MP3."""
+    valid = [(b, pause) for b, pause in segments if b]
+    if not valid:
+        return b""
+    if len(valid) == 1:
+        return valid[0][0]
+
+    import wave
+    import numpy as np
+
+    ffmpeg_exe = _get_ffmpeg_exe()
+    sr = 24000
+    ramp = int(sr * 0.006)
+    pcm_parts: List[np.ndarray] = []
+
+    for mp3_b, pause_ms in valid:
+        proc = subprocess.run(
+            [
+                ffmpeg_exe,
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-i",
+                "pipe:0",
+                "-ac",
+                "1",
+                "-ar",
+                str(sr),
+                "-sample_fmt",
+                "s16",
+                "-f",
+                "wav",
+                "pipe:1",
+            ],
+            input=mp3_b,
+            capture_output=True,
+            timeout=15,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        if proc.returncode != 0 or not proc.stdout:
+            continue
+        with wave.open(io.BytesIO(proc.stdout), "rb") as wf:
+            raw = wf.readframes(wf.getnframes())
+        arr = np.frombuffer(raw, dtype=np.int16).astype(np.float32)
+        if len(arr) > ramp * 2:
+            fade_in = np.linspace(0.0, 1.0, ramp, dtype=np.float32)
+            fade_out = np.linspace(1.0, 0.0, ramp, dtype=np.float32)
+            arr[:ramp] *= fade_in
+            arr[-ramp:] *= fade_out
+        pcm_parts.append(arr)
+        if pause_ms > 0:
+            pcm_parts.append(np.zeros(int(sr * (pause_ms / 1000.0)), dtype=np.float32))
+
+    if not pcm_parts:
+        return valid[0][0]
+
+    full_pcm = np.clip(np.concatenate(pcm_parts), -32768, 32767).astype(np.int16)
+    wav_buf = io.BytesIO()
+    with wave.open(wav_buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(full_pcm.tobytes())
+
+    enc = subprocess.run(
+        [
+            ffmpeg_exe,
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-i",
+            "pipe:0",
+            "-c:a",
+            "libmp3lame",
+            "-b:a",
+            "192k",
+            "-f",
+            "mp3",
+            "pipe:1",
+        ],
+        input=wav_buf.getvalue(),
+        capture_output=True,
+        timeout=20,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    if enc.returncode == 0 and enc.stdout:
+        return enc.stdout
+    return valid[0][0]
+
+
+async def _synth_edge_chunk(text: str, voice: str, rate: str, pitch: str) -> bytes:
+    communicate = edge_tts.Communicate(
+        text=text,
+        voice=voice,
+        rate=rate,
+        pitch=pitch,
+    )
+    chunks = bytearray()
+    async for chunk in communicate.stream():
+        if chunk.get("type") == "audio" and chunk.get("data"):
+            chunks.extend(chunk["data"])
+    return bytes(chunks)
+
+
 async def synthesize_speech(
     text: str,
     voice: str = "en-US-EmmaMultilingualNeural",
@@ -244,8 +458,9 @@ async def synthesize_speech(
     rvc_pitch_shift: int = 0,
     rvc_index_rate: float = 0.20,
     speech_lang: str = "auto",
+    personality_mode: str = "onee_san",
 ) -> str:
-    """Return base64-encoded MP3 audio bytes from Edge-TTS with optional RVC GPU conversion or DSP mastering."""
+    """Return base64-encoded MP3 audio bytes with clause-level dynamic prosody + optional RVC GPU conversion."""
     use_style = bool(style_enabled) and (style_preset or "akeno_learned").lower() != "natural"
     cleaned = clean_text_for_tts(text, expressive_pauses=(use_style or rvc_enabled))
     if not cleaned:
@@ -258,15 +473,23 @@ async def synthesize_speech(
         eff_lang = raw_lang[:2]
     selected_voice = resolve_voice_for_language(voice, eff_lang)
 
+    clauses = _split_expressive_clauses(cleaned)
+    last_clause = clauses[-1].strip() if clauses else cleaned
+    is_question = last_clause.endswith(("?", "？"))
+    is_exclaim = last_clause.endswith(("!", "！"))
+
     if rvc_enabled:
-        # Apply subtle RVC-friendly emotional prosody so intonation stays expressive & natural
         base_r = _parse_signed_int(rate, "%")
         base_p = _parse_signed_int(pitch, "hz")
-        er, ep = EMOTION_MODULATION.get((emotion or "neutral").lower(), (0, 0))
-        lang_rate_adj = -3 if eff_lang == "ja" else (-2 if eff_lang == "en" else -2)
-        comm_rate = f"{max(-18, min(12, base_r + er + lang_rate_adj)):+d}%"
-        comm_pitch = f"{max(-10, min(8, base_p + ep)):+d}Hz"
         cal = {}
+        tasks = []
+        pauses: List[int] = []
+        for idx, cl in enumerate(clauses):
+            cr, cp, pause_ms = _clause_prosody(cl, idx, len(clauses), emotion, eff_lang, base_r, base_p, rvc_mode=True, personality_mode=personality_mode)
+            tasks.append(_synth_edge_chunk(cl, selected_voice, cr, cp))
+            pauses.append(pause_ms)
+        mp3_parts = await asyncio.gather(*tasks)
+        raw_mp3 = await asyncio.to_thread(_stitch_mp3_clauses_to_mp3, list(zip(mp3_parts, pauses)))
     else:
         comm_rate, comm_pitch, cal = resolve_voice_params(
             base_rate=rate,
@@ -275,21 +498,22 @@ async def synthesize_speech(
             style_enabled=style_enabled,
             style_preset=style_preset,
         )
+        base_r = _parse_signed_int(comm_rate, "%")
+        base_p = _parse_signed_int(comm_pitch, "hz")
+        if use_style and len(clauses) > 1:
+            tasks = []
+            pauses = []
+            for idx, cl in enumerate(clauses):
+                cr, cp, pause_ms = _clause_prosody(cl, idx, len(clauses), "neutral", eff_lang, base_r, base_p, rvc_mode=False, personality_mode=personality_mode)
+                tasks.append(_synth_edge_chunk(cl, selected_voice, cr, cp))
+                pauses.append(pause_ms)
+            mp3_parts = await asyncio.gather(*tasks)
+            raw_mp3 = await asyncio.to_thread(_stitch_mp3_clauses_to_mp3, list(zip(mp3_parts, pauses)))
+        else:
+            raw_mp3 = await _synth_edge_chunk(cleaned, selected_voice, comm_rate, comm_pitch)
 
-    communicate = edge_tts.Communicate(
-        text=cleaned,
-        voice=selected_voice,
-        rate=comm_rate,
-        pitch=comm_pitch,
-    )
-    chunks = bytearray()
-    async for chunk in communicate.stream():
-        if chunk.get("type") == "audio" and chunk.get("data"):
-            chunks.extend(chunk["data"])
-    if not chunks:
+    if not raw_mp3:
         return ""
-
-    raw_mp3 = bytes(chunks)
 
     if rvc_enabled:
         try:
@@ -303,6 +527,11 @@ async def synthesize_speech(
                 float(rvc_index_rate),
                 0.33,
                 eff_lang,
+                emotion,
+                is_question,
+                is_exclaim,
+                use_style,
+                personality_mode,
             )
             return base64.b64encode(raw_mp3).decode("ascii")
         except Exception as exc:

@@ -90,7 +90,7 @@ def _encode_float_to_mp3(audio: np.ndarray, sr: int = 48000, bitrate: str = "192
             "-i",
             "pipe:0",
             "-af",
-            "highpass=f=75,acompressor=threshold=-20dB:ratio=2.0:attack=15:release=160:makeup=1.5,alimiter=limit=0.94",
+            "highpass=f=80,equalizer=f=240:t=q:w=1.2:g=1.8,equalizer=f=2600:t=q:w=1.5:g=-1.2,treble=g=2.0:f=7500,acompressor=threshold=-20dB:ratio=2.1:attack=14:release=150:makeup=1.6,aecho=0.92:0.94:11:0.045,alimiter=limit=0.94",
             "-c:a",
             "libmp3lame",
             "-b:a",
@@ -107,6 +107,135 @@ def _encode_float_to_mp3(audio: np.ndarray, sr: int = 48000, bitrate: str = "192
     if proc.returncode != 0 or not proc.stdout:
         raise RuntimeError(f"FFmpeg encode gagal: {proc.stderr.decode('utf-8', 'replace')[:200]}")
     return proc.stdout
+
+
+def _sculpt_human_f0(
+    f0: np.ndarray,
+    emotion: str = "neutral",
+    is_question: bool = False,
+    is_exclaim: bool = False,
+    expressive: bool = True,
+    personality_mode: str = "onee_san",
+) -> np.ndarray:
+    """Sculpt natural, melodic, expressive human intonation on voiced F0 frames (100Hz hop)."""
+    out = np.array(f0, dtype=np.float32, copy=True)
+    voiced_idx = np.where(out > 0.0)[0]
+    if len(voiced_idx) < 10:
+        return out
+
+    # 1. Smooth tiny metallic FCPE pitch glitches with 3-frame median per voiced island
+    n = len(out)
+    # Build voiced segments grouped when separated by < 18 unvoiced frames (180ms)
+    phrases: List[Tuple[int, int]] = []
+    gap_limit = 18
+    p_start = int(voiced_idx[0])
+    p_end = p_start
+    for idx in voiced_idx[1:]:
+        idx_i = int(idx)
+        if idx_i - p_end <= gap_limit:
+            p_end = idx_i
+        else:
+            phrases.append((p_start, p_end))
+            p_start = idx_i
+            p_end = idx_i
+    phrases.append((p_start, p_end))
+
+    # Median smooth contiguous voiced runs >= 3 frames
+    run_start = int(voiced_idx[0])
+    run_prev = run_start
+    runs: List[Tuple[int, int]] = []
+    for idx in voiced_idx[1:]:
+        idx_i = int(idx)
+        if idx_i == run_prev + 1:
+            run_prev = idx_i
+        else:
+            runs.append((run_start, run_prev))
+            run_start = idx_i
+            run_prev = idx_i
+    runs.append((run_start, run_prev))
+
+    for rs, re_ in runs:
+        if re_ - rs + 1 >= 3:
+            seg = out[rs : re_ + 1]
+            padded = np.pad(seg, (1, 1), mode="edge")
+            out[rs : re_ + 1] = np.median(np.stack([padded[:-2], padded[1:-1], padded[2:]], axis=0), axis=0)
+
+    if not expressive:
+        return np.where(out > 0.0, np.clip(out, 55.0, 1050.0), 0.0).astype(np.float32)
+
+    emo = (emotion or "neutral").strip().lower()
+    pm = (personality_mode or "onee_san").strip().lower()
+    if emo in ("happy", "surprised", "wink"):
+        exp_factor = 1.26
+    elif emo in ("sultry", "thinking", "shy"):
+        exp_factor = 1.18
+    else:
+        exp_factor = 1.22
+
+    emo_shift_st = {
+        "happy": 0.7,
+        "surprised": 0.7,
+        "wave": 0.4,
+        "wink": 0.4,
+        "shy": 0.25,
+        "sultry": -0.35,
+        "thinking": -0.35,
+    }.get(emo, 0.0)
+
+    if pm == "tsundere":
+        exp_factor += 0.07
+        emo_shift_st += 0.25
+
+    # 2. Per-phrase dynamic pitch expansion + melodic contour + emotion sweet spot
+    ln2_12 = float(np.log(2.0) / 12.0)
+    for p_idx, (ps, pe) in enumerate(phrases):
+        mask = out[ps : pe + 1] > 0.0
+        local_pos = np.where(mask)[0]
+        if len(local_pos) < 5:
+            continue
+        p_vals = out[ps : pe + 1][local_pos]
+        log_v = np.log(np.maximum(p_vals, 50.0))
+        med_log = float(np.median(log_v))
+        delta_st = (log_v - med_log) / ln2_12
+        # Expand expressiveness and soft-clamp at +-6 semitones via tanh
+        expanded_st = 6.0 * np.tanh((delta_st * exp_factor) / 6.0)
+
+        # Normalized phrase progress [0..1]
+        span = max(1, pe - ps)
+        u = local_pos.astype(np.float32) / float(span)
+
+        # Gentle onset arch (+0.40 st peaking around u=0.14)
+        arc_st = 0.40 * np.exp(-((u - 0.14) / 0.18) ** 2)
+
+        is_last = p_idx == len(phrases) - 1
+        tail_st = np.zeros_like(u)
+        if is_last and is_question:
+            # Smooth natural rising question lift (+1.35 st over last ~220ms)
+            rise_frames = min(22.0, max(8.0, float(span) * 0.40))
+            dist_from_end = (float(span) - local_pos.astype(np.float32))
+            q_ramp = np.clip(1.0 - dist_from_end / rise_frames, 0.0, 1.0)
+            tail_st = 1.35 * (q_ramp * q_ramp)
+        elif is_last and is_exclaim:
+            # Bright lively lift at end of exclamation
+            tail_st = 0.45 * np.clip((u - 0.55) / 0.45, 0.0, 1.0)
+        else:
+            # Warm gentle declination toward statement end (-0.55 st)
+            tail_st = -0.55 * np.clip((u - 0.65) / 0.35, 0.0, 1.0)
+
+        total_log = med_log + (expanded_st + arc_st + tail_st + emo_shift_st) * ln2_12
+        out[ps : pe + 1][mask] = np.clip(np.exp(total_log), 55.0, 1050.0).astype(np.float32)
+
+    # 3. Organic sustained-vowel warmth (5.2Hz, +-0.13 st faded in after 120ms)
+    for rs, re_ in runs:
+        run_len = re_ - rs + 1
+        if run_len >= 22:
+            idx_arr = np.arange(run_len, dtype=np.float32)
+            # Fade in after 12 frames (120ms) over next 8 frames
+            env = np.clip((idx_arr - 12.0) / 8.0, 0.0, 1.0)
+            vib_st = 0.13 * env * np.sin(2.0 * np.pi * 5.2 * (idx_arr * 0.01))
+            out[rs : re_ + 1] = np.clip(out[rs : re_ + 1] * (2.0 ** (vib_st / 12.0)), 55.0, 1050.0).astype(np.float32)
+
+    return np.nan_to_num(out, nan=0.0, posinf=0.0, neginf=0.0).astype(np.float32)
 
 
 def _f0_to_coarse(f0: np.ndarray, f0_min: float = 50.0, f0_max: float = 1100.0) -> np.ndarray:
@@ -208,6 +337,11 @@ class RVCVoiceConverter:
         index_rate: float = 0.20,
         protect: float = 0.33,
         speech_lang: str = "id",
+        emotion: str = "neutral",
+        is_question: bool = False,
+        is_exclaim: bool = False,
+        expressive: bool = True,
+        personality_mode: str = "onee_san",
     ) -> bytes:
         import torch
         import torch.nn.functional as F
@@ -272,17 +406,15 @@ class RVCVoiceConverter:
             f0 = f0_t.squeeze().float().cpu().numpy()
             if f0.ndim == 0:
                 f0 = np.full(feats.shape[1], float(f0), dtype=np.float32)
-            # Gentle 3-frame median smoothing + subtle expressiveness curve on voiced frames
-            voiced_idx = np.where(f0 > 0)[0]
-            if len(voiced_idx) >= 10:
-                v = f0[voiced_idx].copy()
-                if len(v) >= 3:
-                    v_pad = np.pad(v, (1, 1), mode="edge")
-                    v = np.median(np.stack([v_pad[:-2], v_pad[1:-1], v_pad[2:]], axis=0), axis=0)
-                log_v = np.log(np.maximum(v, 50.0))
-                med_log = float(np.median(log_v))
-                log_v = med_log + (log_v - med_log) * 1.08
-                f0[voiced_idx] = np.clip(np.exp(log_v), 55.0, 1050.0).astype(np.float32)
+            # Sculpt expressive human intonation (per-phrase dynamics, question rise, warmth)
+            f0 = _sculpt_human_f0(
+                f0,
+                emotion=emotion,
+                is_question=is_question,
+                is_exclaim=is_exclaim,
+                expressive=expressive,
+                personality_mode=personality_mode,
+            )
 
             # Apply semitone pitch shift on voiced frames
             if pitch_shift != 0:

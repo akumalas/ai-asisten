@@ -402,6 +402,25 @@
         showBubble("Permainan piano Roblox dihentikan.", "neutral", [], "", 3000);
       } catch (_) {}
     });
+    desktop.onSetPersonalityMode?.(async (mode) => {
+      const labels = {
+        onee_san: "Onee-san Elegan",
+        tsundere: "Manja Tsundere",
+        cheerful: "Ceria Manis",
+      };
+      currentConfig.personality_mode = mode;
+      try {
+        await fetch(`${API_BASE}/api/config`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ personality_mode: mode }),
+        });
+        const line = mode === "tsundere"
+          ? "Hmph! B-bukan berarti aku mau berubah buat kamu ya... tapi ya sudahlah~"
+          : (mode === "cheerful" ? "Yeay~! Mulai sekarang aku makin ceria buat kamu!" : "Ara ara~ Baik, aku kembali lembut seperti biasa~");
+        showBubble(line, mode === "tsundere" ? "shy" : "happy", [`Kepribadian: ${labels[mode] || mode}`], "", 5000);
+      } catch (_) {}
+    });
   }
 
   // --- Chat sending ---
@@ -664,6 +683,71 @@
   }
   document.getElementById("btn-refresh-ollama").addEventListener("click", refreshOllamaModels);
 
+  const nrModelSelect = document.getElementById("cfg-ninerouter-model-select");
+  const nrModelInput = document.getElementById("cfg-ninerouter-model");
+  const nrStatusText = document.getElementById("ninerouter-status-text");
+  nrModelSelect?.addEventListener("change", () => {
+    nrModelInput.value = nrModelSelect.value;
+  });
+
+  function syncNineRouterSelect(modelId) {
+    if (!nrModelSelect) return;
+    const exists = Array.from(nrModelSelect.options).some((o) => o.value === modelId);
+    if (exists) nrModelSelect.value = modelId;
+  }
+
+  async function refreshNineRouterModels() {
+    const url = document.getElementById("cfg-ninerouter-url").value.trim() || "http://127.0.0.1:20128/v1";
+    const typedKey = document.getElementById("cfg-ninerouter-key").value.trim();
+    if (nrStatusText) nrStatusText.textContent = "Memeriksa 9Router & daftar model...";
+    try {
+      const r = await fetch(`${API_BASE}/api/ninerouter/models`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url, api_key: typedKey }),
+      });
+      const d = await r.json();
+      nrModelSelect.innerHTML = "";
+      const list = d.models || [];
+      if (!d.ok) {
+        if (nrStatusText) nrStatusText.textContent = d.error || "9Router belum siap. Dashboard: http://localhost:20128";
+        return;
+      }
+      if (list.length === 0) {
+        if (nrStatusText) nrStatusText.textContent = "9Router aktif, tapi belum ada provider/model terhubung di http://localhost:20128.";
+        return;
+      }
+      const prev = nrModelInput.value.trim();
+      list.forEach((m) => {
+        const opt = document.createElement("option");
+        opt.value = m;
+        opt.textContent = m;
+        if (m === prev) opt.selected = true;
+        nrModelSelect.appendChild(opt);
+      });
+      if (!prev && list.length > 0) nrModelInput.value = list[0];
+      if (nrStatusText) nrStatusText.textContent = `9Router aktif — ${list.length} model siap dipakai (http://localhost:20128).`;
+    } catch (_) {
+      if (nrStatusText) nrStatusText.textContent = "Gagal menghubungi backend untuk cek 9Router.";
+    }
+  }
+  document.getElementById("btn-refresh-ninerouter")?.addEventListener("click", refreshNineRouterModels);
+
+  document.getElementById("btn-start-ninerouter")?.addEventListener("click", async () => {
+    if (nrStatusText) nrStatusText.textContent = "Menyalakan 9Router lokal...";
+    try {
+      const r = await fetch(`${API_BASE}/api/ninerouter/start`, { method: "POST" });
+      const d = await r.json();
+      if (d.running) {
+        await refreshNineRouterModels();
+      } else if (nrStatusText) {
+        nrStatusText.textContent = d.error || "Gagal menyalakan 9Router.";
+      }
+    } catch (_) {
+      if (nrStatusText) nrStatusText.textContent = "Gagal menyalakan 9Router dari backend.";
+    }
+  });
+
   const geminiModelSelect = document.getElementById("cfg-gemini-model-select");
   const geminiModelInput = document.getElementById("cfg-gemini-model");
   geminiModelSelect.addEventListener("change", () => {
@@ -807,6 +891,7 @@
 
   document.getElementById("btn-test-voice").addEventListener("click", async () => {
     const speechMode = document.getElementById("cfg-speech-language").value || "auto";
+    const personality_mode = document.getElementById("cfg-personality-mode")?.value || currentConfig.personality_mode || "onee_san";
     const voice = document.getElementById("cfg-tts-voice").value;
     const rate = document.getElementById("cfg-tts-rate").value;
     const pitch = document.getElementById("cfg-tts-pitch").value;
@@ -818,7 +903,20 @@
     const rvc_index_rate = Number.isFinite(_riRaw) ? _riRaw : 0.20;
     let testText = "Ara ara~ Halo, aku Akeno. Senang sekali bisa menemanimu hari ini. Ada yang mau kamu lakukan bersamaku?";
     let speech_lang = "id";
-    if (speechMode === "ja_sub_id" || speechMode === "ja") {
+    let testEmotion = "wave";
+    if (personality_mode === "tsundere") {
+      testEmotion = "shy";
+      if (speechMode === "ja_sub_id" || speechMode === "ja") {
+        testText = "ふんっ、べ、別にあなたのために話してるわけじゃないんだからねっ…でも、今日もそばにいてあげる。";
+        speech_lang = "ja";
+      } else if (speechMode === "en_sub_id" || speechMode === "en") {
+        testText = "Hmph! I-it's not like I wanted to talk to you or anything... but I suppose I can keep you company today.";
+        speech_lang = "en";
+      } else {
+        testText = "Hmph! B-bukan berarti aku kangen kamu ya... tapi kalau kamu butuh bantuan, sini aku temenin.";
+        speech_lang = "id";
+      }
+    } else if (speechMode === "ja_sub_id" || speechMode === "ja") {
       testText = "あらあら、こんにちは。私は朱乃よ。今日も一緒に楽しい時間を過ごしましょうね。";
       speech_lang = "ja";
     } else if (speechMode === "en_sub_id" || speechMode === "en") {
@@ -835,18 +933,19 @@
           voice,
           rate,
           pitch,
-          emotion: "wave",
+          emotion: testEmotion,
           style_enabled,
           style_preset,
           rvc_enabled,
           rvc_pitch_shift,
           rvc_index_rate,
           speech_lang,
+          personality_mode,
         }),
       });
       const d = await r.json();
       if (d.audio_base64) {
-        engine.setEmotion("wave", 4500);
+        engine.setEmotion(testEmotion, 4500);
         engine.playSpeechBase64(d.audio_base64);
         settingsStatus.textContent = "Memutar tes suara!";
       }
@@ -1027,6 +1126,8 @@
       const r = await fetch(`${API_BASE}/api/config`);
       currentConfig = await r.json();
       providerSelect.value = currentConfig.provider || "gemini";
+      const pmEl = document.getElementById("cfg-personality-mode");
+      if (pmEl) pmEl.value = currentConfig.personality_mode || "onee_san";
       updateProviderVisibility();
 
       document.getElementById("gemini-key-status").textContent = currentConfig.gemini_api_key_set ? "(tersimpan)" : "(belum diisi)";
@@ -1037,6 +1138,14 @@
 
       document.getElementById("cfg-ollama-url").value = currentConfig.ollama_url || "http://127.0.0.1:11434";
       refreshOllamaModels();
+
+      document.getElementById("ninerouter-key-status").textContent = currentConfig.ninerouter_api_key_set ? "(tersimpan)" : "(opsional)";
+      document.getElementById("cfg-ninerouter-url").value = currentConfig.ninerouter_url || "http://127.0.0.1:20128/v1";
+      document.getElementById("cfg-ninerouter-key").value = "";
+      const nrm = currentConfig.ninerouter_model || "";
+      nrModelInput.value = nrm;
+      syncNineRouterSelect(nrm);
+      refreshNineRouterModels();
 
       document.getElementById("openai-key-status").textContent = currentConfig.openai_api_key_set ? "(tersimpan)" : "(belum diisi)";
       document.getElementById("cfg-openai-url").value = currentConfig.openai_base_url || "https://api.openai.com/v1";
@@ -1089,7 +1198,10 @@
   saveBtn.addEventListener("click", async () => {
     const payload = {
       provider: providerSelect.value,
+      personality_mode: document.getElementById("cfg-personality-mode")?.value || "onee_san",
       gemini_model: document.getElementById("cfg-gemini-model").value.trim(),
+      ninerouter_url: document.getElementById("cfg-ninerouter-url").value.trim() || "http://127.0.0.1:20128/v1",
+      ninerouter_model: document.getElementById("cfg-ninerouter-model").value.trim(),
       ollama_url: document.getElementById("cfg-ollama-url").value.trim(),
       ollama_model: document.getElementById("cfg-ollama-model").value || currentConfig.ollama_model,
       openai_base_url: document.getElementById("cfg-openai-url").value.trim(),
@@ -1117,6 +1229,8 @@
     if (gk) payload.gemini_api_key = gk;
     const ok = document.getElementById("cfg-openai-key").value.trim();
     if (ok) payload.openai_api_key = ok;
+    const nrk = document.getElementById("cfg-ninerouter-key").value.trim();
+    if (nrk) payload.ninerouter_api_key = nrk;
 
     try {
       const r = await fetch(`${API_BASE}/api/config`, {

@@ -14,5 +14,6 @@ contextBridge.exposeInMainWorld("hanaDesktop", {
   onAlwaysOnTopChanged: (cb) => ipcRenderer.on("always-on-top-changed", (_e, val) => cb(val)),
   onToggleCleanMode: (cb) => ipcRenderer.on("toggle-clean-mode", () => cb()),
   onSetSpeechLanguage: (cb) => ipcRenderer.on("set-speech-language", (_e, lang) => cb(lang)),
+  onSetPersonalityMode: (cb) => ipcRenderer.on("set-personality-mode", (_e, mode) => cb(mode)),
   onStopPiano: (cb) => ipcRenderer.on("stop-piano", () => cb()),
 });

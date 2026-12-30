@@ -128,8 +128,18 @@
               <span class="field-label">Provider Utama</span>
               <select id="cfg-provider">
                 <option value="gemini">Gemini API (Audio &amp; Vision)</option>
+                <option value="9router">9Router (Gateway Multi-Model)</option>
                 <option value="ollama">Ollama (Lokal &amp; Gratis)</option>
                 <option value="openai">OpenAI / Compatible API</option>
+              </select>
+            </label>
+
+            <label class="field">
+              <span class="field-label">Mode Kepribadian</span>
+              <select id="cfg-personality-mode">
+                <option value="onee_san">Onee-san Elegan (Lembut &amp; Menggoda)</option>
+                <option value="tsundere">Manja Tsundere (Salting, Ketus Lucu, tapi Sayang)</option>
+                <option value="cheerful">Ceria Manis (Hangat &amp; Energik)</option>
               </select>
             </label>
 
@@ -152,6 +162,30 @@
                 </div>
                 <input id="cfg-gemini-model" class="mono-input" type="text" placeholder="gemini-3.1-flash-lite" />
               </label>
+            </div>
+
+            <div class="section-card" data-provider-group="9router">
+              <span class="section-label">9Router Gateway</span>
+              <label class="field">
+                <span class="field-label">Base URL (OpenAI-Compatible)</span>
+                <input id="cfg-ninerouter-url" class="mono-input" type="text" placeholder="http://127.0.0.1:20128/v1" />
+              </label>
+              <label class="field">
+                <span class="field-label">API Key <small id="ninerouter-key-status" class="key-status"></small></span>
+                <input id="cfg-ninerouter-key" class="mono-input" type="password" placeholder="Opsional — dari dashboard 9Router" />
+              </label>
+              <label class="field">
+                <span class="field-label">Model / Combo Aktif</span>
+                <div class="row-inline">
+                  <select id="cfg-ninerouter-model-select" class="mono-select"></select>
+                  <button id="btn-refresh-ninerouter" type="button" class="btn-subtle">Muat</button>
+                </div>
+                <input id="cfg-ninerouter-model" class="mono-input" type="text" placeholder="Otomatis pilih model pertama jika kosong" />
+              </label>
+              <div class="row-inline">
+                <button id="btn-start-ninerouter" type="button" class="btn-secondary">Nyalakan 9Router</button>
+              </div>
+              <div id="ninerouter-status-text" class="hint mono-input" style="font-size:10.5px;">Dashboard: http://localhost:20128</div>
             </div>
 
             <div class="section-card" data-provider-group="ollama">

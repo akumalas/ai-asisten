@@ -175,6 +175,14 @@ function createTray() {
         },
       },
       {
+        label: "Kepribadian",
+        submenu: [
+          { label: "Onee-san Elegan", click: () => mainWindow?.webContents.send("set-personality-mode", "onee_san") },
+          { label: "Manja Tsundere", click: () => mainWindow?.webContents.send("set-personality-mode", "tsundere") },
+          { label: "Ceria Manis", click: () => mainWindow?.webContents.send("set-personality-mode", "cheerful") },
+        ],
+      },
+      {
         label: "Bahasa Suara",
         submenu: [
           { label: "Otomatis (Ikuti Pengguna)", click: () => mainWindow?.webContents.send("set-speech-language", "auto") },

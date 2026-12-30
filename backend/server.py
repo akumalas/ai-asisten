@@ -27,6 +27,7 @@ from llm_engine import (
     generate_vision_reply,
     generate_voice_reply,
     list_gemini_models,
+    list_ninerouter_models,
     list_ollama_models,
 )
 from long_term_memory import (
@@ -86,6 +87,7 @@ class TTSRequest(BaseModel):
     rvc_pitch_shift: int | None = None
     rvc_index_rate: float | None = None
     speech_lang: str | None = None
+    personality_mode: str = ""
 
 
 class LearnVoiceRequest(BaseModel):
@@ -138,6 +140,68 @@ async def api_gemini_models(payload: Dict[str, Any] | None = None) -> Dict[str, 
     provided_key = str((payload or {}).get("api_key", "") or "").strip()
     key = provided_key or str(cfg.get("gemini_api_key", "") or "").strip()
     return await list_gemini_models(key)
+
+
+@app.post("/api/ninerouter/models")
+async def api_ninerouter_models(payload: Dict[str, Any] | None = None) -> Dict[str, Any]:
+    cfg = load_config()
+    body = payload or {}
+    target_url = str(body.get("url", "") or cfg.get("ninerouter_url", "http://127.0.0.1:20128/v1")).strip()
+    provided_key = str(body.get("api_key", "") or "").strip()
+    key = provided_key or str(cfg.get("ninerouter_api_key", "") or "").strip()
+    return await list_ninerouter_models(target_url, key)
+
+
+@app.post("/api/ninerouter/start")
+async def api_ninerouter_start() -> Dict[str, Any]:
+    import shutil
+    import subprocess
+
+    cfg = load_config()
+    base_url = str(cfg.get("ninerouter_url", "http://127.0.0.1:20128/v1"))
+    key = str(cfg.get("ninerouter_api_key", "") or "").strip()
+
+    check = await list_ninerouter_models(base_url, key)
+    if check.get("running"):
+        return {**check, "dashboard_url": "http://localhost:20128", "already_running": True}
+
+    exe = shutil.which("9router.cmd") or shutil.which("9router")
+    if not exe:
+        return {
+            "ok": False,
+            "running": False,
+            "dashboard_url": "http://localhost:20128",
+            "error": "Perintah 9router tidak ditemukan. Jalankan `npm install -g 9router` terlebih dahulu.",
+        }
+
+    try:
+        subprocess.Popen(
+            [exe, "--host", "127.0.0.1", "--no-browser", "--skip-update"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            stdin=subprocess.DEVNULL,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "DETACHED_PROCESS", 0),
+        )
+    except Exception as exc:
+        return {
+            "ok": False,
+            "running": False,
+            "dashboard_url": "http://localhost:20128",
+            "error": f"Gagal menyalakan 9Router: {str(exc)[:120]}",
+        }
+
+    for _ in range(16):
+        await asyncio.sleep(0.5)
+        check = await list_ninerouter_models(base_url, key)
+        if check.get("running"):
+            return {**check, "dashboard_url": "http://localhost:20128", "started": True}
+
+    return {
+        "ok": False,
+        "running": False,
+        "dashboard_url": "http://localhost:20128",
+        "error": "9Router sedang starting atau membutuhkan waktu lebih lama. Cek http://localhost:20128 sebentar lagi.",
+    }
 
 
 @app.get("/api/apps")
@@ -239,6 +303,7 @@ async def _maybe_tts(
             rvc_pitch_shift=int(cfg.get("rvc_pitch_shift", 0)),
             rvc_index_rate=float(cfg.get("rvc_index_rate", 0.20)),
             speech_lang=speech_lang or "auto",
+            personality_mode=str(cfg.get("personality_mode", "onee_san")),
         )
     except Exception:
         return ""
@@ -512,6 +577,7 @@ async def api_tts(req: TTSRequest) -> Dict[str, Any]:
     rvc_pitch_shift = int(cfg.get("rvc_pitch_shift", 0)) if req.rvc_pitch_shift is None else int(req.rvc_pitch_shift)
     rvc_index_rate = float(cfg.get("rvc_index_rate", 0.20)) if req.rvc_index_rate is None else float(req.rvc_index_rate)
     speech_lang = req.speech_lang or "auto"
+    personality_mode = req.personality_mode or str(cfg.get("personality_mode", "onee_san"))
     try:
         audio_b64 = await synthesize_speech(
             req.text,
@@ -526,6 +592,7 @@ async def api_tts(req: TTSRequest) -> Dict[str, Any]:
             rvc_pitch_shift=rvc_pitch_shift,
             rvc_index_rate=rvc_index_rate,
             speech_lang=speech_lang,
+            personality_mode=personality_mode,
         )
         return {"ok": True, "audio_base64": audio_b64}
     except Exception as exc:
