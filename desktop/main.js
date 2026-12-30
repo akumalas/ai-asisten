@@ -121,6 +121,10 @@ function createWindow() {
 
   mainWindow.setMenu(null);
   mainWindow.setMenuBarVisibility(false);
+  mainWindow.webContents.setAudioMuted(false);
+  mainWindow.webContents.on("console-message", (_event, level, message) => {
+    if (level >= 2) console.log(`[Renderer:${level}] ${message}`);
+  });
   mainWindow.on("page-title-updated", (e) => e.preventDefault());
   mainWindow.setAlwaysOnTop(alwaysOnTop, "floating");
   mainWindow.loadFile(path.join(__dirname, "renderer", "index.html"));

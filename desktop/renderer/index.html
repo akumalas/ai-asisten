@@ -106,42 +106,46 @@
     <div id="settings-modal" class="modal-backdrop hidden interactive">
       <div class="modal-card">
         <div class="modal-header">
-          <div>
+          <div class="modal-title-group">
             <h2>Pengaturan</h2>
             <p class="modal-subtitle">Akeno Desktop Companion</p>
           </div>
-          <button id="settings-close" class="icon-close" aria-label="Tutup">&times;</button>
+          <button id="settings-close" class="icon-close" title="Tutup pengaturan" aria-label="Tutup">&times;</button>
         </div>
 
-        <div class="tabs" role="tablist">
-          <button class="tab-btn active" data-tab="tab-ai" role="tab">Otak AI</button>
-          <button class="tab-btn" data-tab="tab-memory" role="tab">Memori</button>
-          <button class="tab-btn" data-tab="tab-voice" role="tab">Suara</button>
-          <button class="tab-btn" data-tab="tab-apps" role="tab">Akses</button>
-          <button class="tab-btn" data-tab="tab-view" role="tab">Tampilan</button>
+        <div class="tabs-wrap">
+          <div class="tabs" role="tablist">
+            <button class="tab-btn active" data-tab="tab-ai" role="tab">AI</button>
+            <button class="tab-btn" data-tab="tab-voice" role="tab">Suara</button>
+            <button class="tab-btn" data-tab="tab-piano" role="tab">Piano</button>
+            <button class="tab-btn" data-tab="tab-memory" role="tab">Memori</button>
+            <button class="tab-btn" data-tab="tab-system" role="tab">Sistem</button>
+          </div>
         </div>
 
         <div class="modal-body">
           <!-- Tab AI -->
           <section id="tab-ai" class="tab-panel active">
-            <label class="field">
-              <span class="field-label">Provider Utama</span>
-              <select id="cfg-provider">
-                <option value="gemini">Gemini API (Audio &amp; Vision)</option>
-                <option value="9router">9Router (Gateway Multi-Model)</option>
-                <option value="ollama">Ollama (Lokal &amp; Gratis)</option>
-                <option value="openai">OpenAI / Compatible API</option>
-              </select>
-            </label>
-
-            <label class="field">
-              <span class="field-label">Mode Kepribadian</span>
-              <select id="cfg-personality-mode">
-                <option value="onee_san">Onee-san Elegan (Lembut &amp; Menggoda)</option>
-                <option value="tsundere">Manja Tsundere (Salting, Ketus Lucu, tapi Sayang)</option>
-                <option value="cheerful">Ceria Manis (Hangat &amp; Energik)</option>
-              </select>
-            </label>
+            <div class="section-card">
+              <span class="section-label">Otak &amp; Kepribadian</span>
+              <label class="field">
+                <span class="field-label">Provider Utama</span>
+                <select id="cfg-provider">
+                  <option value="gemini">Gemini API (Audio &amp; Vision)</option>
+                  <option value="9router">9Router (Gateway Multi-Model)</option>
+                  <option value="ollama">Ollama (Lokal &amp; Gratis)</option>
+                  <option value="openai">OpenAI / Compatible API</option>
+                </select>
+              </label>
+              <label class="field">
+                <span class="field-label">Mode Kepribadian</span>
+                <select id="cfg-personality-mode">
+                  <option value="onee_san">Onee-san Elegan — Lembut &amp; Menggoda</option>
+                  <option value="tsundere">Manja Tsundere — Salting, Ketus Lucu &amp; Sayang</option>
+                  <option value="cheerful">Ceria Manis — Hangat &amp; Energik</option>
+                </select>
+              </label>
+            </div>
 
             <div class="section-card" data-provider-group="gemini">
               <span class="section-label">Gemini API</span>
@@ -165,14 +169,17 @@
             </div>
 
             <div class="section-card" data-provider-group="9router">
-              <span class="section-label">9Router Gateway</span>
+              <div class="card-head">
+                <span class="section-label">9Router Gateway</span>
+                <button id="btn-start-ninerouter" type="button" class="btn-mini">Nyalakan</button>
+              </div>
               <label class="field">
-                <span class="field-label">Base URL (OpenAI-Compatible)</span>
+                <span class="field-label">Base URL</span>
                 <input id="cfg-ninerouter-url" class="mono-input" type="text" placeholder="http://127.0.0.1:20128/v1" />
               </label>
               <label class="field">
                 <span class="field-label">API Key <small id="ninerouter-key-status" class="key-status"></small></span>
-                <input id="cfg-ninerouter-key" class="mono-input" type="password" placeholder="Opsional — dari dashboard 9Router" />
+                <input id="cfg-ninerouter-key" class="mono-input" type="password" placeholder="Salin dari dashboard 9Router" />
               </label>
               <label class="field">
                 <span class="field-label">Model / Combo Aktif</span>
@@ -180,12 +187,9 @@
                   <select id="cfg-ninerouter-model-select" class="mono-select"></select>
                   <button id="btn-refresh-ninerouter" type="button" class="btn-subtle">Muat</button>
                 </div>
-                <input id="cfg-ninerouter-model" class="mono-input" type="text" placeholder="Otomatis pilih model pertama jika kosong" />
+                <input id="cfg-ninerouter-model" class="mono-input" type="text" placeholder="Otomatis pilih model pertama" />
               </label>
-              <div class="row-inline">
-                <button id="btn-start-ninerouter" type="button" class="btn-secondary">Nyalakan 9Router</button>
-              </div>
-              <div id="ninerouter-status-text" class="hint mono-input" style="font-size:10.5px;">Dashboard: http://localhost:20128</div>
+              <div id="ninerouter-status-text" class="status-banner">Dashboard: http://localhost:20128</div>
             </div>
 
             <div class="section-card" data-provider-group="ollama">
@@ -224,52 +228,15 @@
             </div>
           </section>
 
-          <!-- Tab Memory -->
-          <section id="tab-memory" class="tab-panel">
-            <div class="section-card">
-              <span class="section-label">Identitas</span>
-              <label class="field">
-                <span class="field-label">Nama / Panggilan Kamu</span>
-                <div class="row-inline">
-                  <input id="mem-user-name" type="text" placeholder="Contoh: Raka" />
-                  <button id="btn-save-mem-name" type="button" class="btn-subtle">Simpan</button>
-                </div>
-              </label>
-            </div>
-
-            <div class="section-card">
-              <span class="section-label">Tambah Catatan Baru</span>
-              <input id="mem-new-fact" type="text" placeholder="Contoh: Suka kopi hitam tanpa gula" />
-              <div class="row-inline">
-                <select id="mem-new-cat">
-                  <option value="preferensi">Preferensi</option>
-                  <option value="hobi">Hobi</option>
-                  <option value="identitas">Identitas</option>
-                  <option value="aplikasi">Aplikasi</option>
-                  <option value="pekerjaan">Pekerjaan</option>
-                  <option value="catatan" selected>Catatan</option>
-                </select>
-                <button id="btn-add-memory" type="button" class="btn-subtle">Ingat</button>
-              </div>
-            </div>
-
-            <div id="memory-list" class="memory-list"></div>
-
-            <div class="action-row-end">
-              <button id="btn-clear-memories" type="button" class="btn-danger-text">Hapus semua memori</button>
-            </div>
-          </section>
-
           <!-- Tab Voice -->
           <section id="tab-voice" class="tab-panel">
             <div class="section-card">
-              <span class="section-label">Sintesis Suara (Edge-TTS)</span>
-              <label class="toggle-field">
-                <span>Aktifkan Suara</span>
-                <input id="cfg-tts-enabled" type="checkbox" class="switch" />
-              </label>
+              <div class="card-head">
+                <span class="section-label">Sintesis Suara</span>
+                <input id="cfg-tts-enabled" type="checkbox" class="switch" aria-label="Aktifkan Suara" />
+              </div>
               <label class="field">
-                <span class="field-label">Mode Bahasa &amp; Konversi Suara</span>
+                <span class="field-label">Mode Bahasa &amp; Konversi</span>
                 <select id="cfg-speech-language">
                   <option value="auto">Otomatis (Ikuti bahasa pengguna)</option>
                   <option value="id">Indonesia (Ekspresif HD)</option>
@@ -280,10 +247,10 @@
                 </select>
               </label>
               <label class="field">
-                <span class="field-label">Suara Dasar (untuk ID / default)</span>
+                <span class="field-label">Suara Dasar</span>
                 <select id="cfg-tts-voice">
-                  <option value="en-US-EmmaMultilingualNeural">Emma HD Multilingual — Ekspresif (Rekomendasi)</option>
-                  <option value="en-US-AvaMultilingualNeural">Ava HD Multilingual — Hangat &amp; Lembut</option>
+                  <option value="en-US-EmmaMultilingualNeural">Emma HD Multilingual — Ekspresif</option>
+                  <option value="en-US-AvaMultilingualNeural">Ava HD Multilingual — Lembut &amp; Cerah</option>
                   <option value="ja-JP-NanamiNeural">Nanami — Jepang (Anime)</option>
                   <option value="en-US-AriaNeural">Aria — English (US)</option>
                   <option value="en-US-JennyNeural">Jenny — English (US Lembut)</option>
@@ -294,22 +261,21 @@
               <div class="grid-2">
                 <label class="field">
                   <span class="field-label">Kecepatan</span>
-                  <input id="cfg-tts-rate" class="mono-input" type="text" placeholder="+0%" />
+                  <input id="cfg-tts-rate" class="mono-input" type="text" placeholder="+4%" />
                 </label>
                 <label class="field">
                   <span class="field-label">Nada / Pitch</span>
-                  <input id="cfg-tts-pitch" class="mono-input" type="text" placeholder="-2Hz" />
+                  <input id="cfg-tts-pitch" class="mono-input" type="text" placeholder="+4Hz" />
                 </label>
               </div>
-              <button id="btn-test-voice" type="button" class="btn-secondary">Tes Suara Akeno</button>
+              <button id="btn-test-voice" type="button" class="btn-secondary btn-full">Tes Suara Akeno</button>
             </div>
 
             <div class="section-card">
-              <span class="section-label">RVC Neural Voice (GPU)</span>
-              <label class="toggle-field">
-                <span>Aktifkan RVC Voice (akeno.pth)</span>
-                <input id="cfg-rvc-enabled" type="checkbox" class="switch" />
-              </label>
+              <div class="card-head">
+                <span class="section-label">RVC Neural Voice (GPU)</span>
+                <input id="cfg-rvc-enabled" type="checkbox" class="switch" aria-label="Aktifkan RVC" />
+              </div>
               <label class="field">
                 <div class="field-row">
                   <span class="field-label">Pitch Shift (Semitone)</span>
@@ -324,108 +290,144 @@
                 </div>
                 <input id="cfg-rvc-index" type="range" min="0" max="1" step="0.05" value="0.20" />
               </label>
-              <div id="rvc-status-text" class="hint mono-input" style="font-size:10.5px;">Memeriksa status GPU &amp; model RVC...</div>
+              <div id="rvc-status-text" class="status-banner">Memeriksa status GPU &amp; model RVC...</div>
             </div>
 
-            <div class="section-card">
-              <span class="section-label">Karakter Suara Akeno (Akustik + DSP)</span>
-              <label class="toggle-field">
-                <span>Aktifkan Karakter Suara</span>
-                <input id="cfg-tts-style-enabled" type="checkbox" class="switch" />
-              </label>
-              <label class="field">
-                <span class="field-label">Profil Vokal</span>
-                <select id="cfg-tts-style-preset">
-                  <option value="akeno_learned">Akeno (Hasil Analisis Python)</option>
-                  <option value="akeno_sultry">Akeno Velvety (Lembut &amp; Menggoda)</option>
-                  <option value="natural">Natural Standar (Tanpa DSP)</option>
-                </select>
-              </label>
-              <div id="voice-profile-summary" class="hint mono-input" style="font-size:10.5px;">Memuat profil akustik...</div>
-              <label class="field">
-                <span class="field-label">Pelajari dari URL YouTube / File Audio</span>
-                <div class="row-inline">
-                  <input id="voice-learn-source" class="mono-input" type="text" placeholder="https://youtu.be/... atau path .wav" />
-                  <button id="btn-learn-voice" type="button" class="btn-subtle">Pelajari</button>
-                </div>
-              </label>
-            </div>
+            <details class="adv-drawer">
+              <summary class="adv-summary">
+                <span>Karakter Vokal &amp; Analisis Audio</span>
+                <svg class="adv-chevron" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+              </summary>
+              <div class="adv-body">
+                <label class="toggle-field">
+                  <span>Aktifkan Karakter Suara (DSP)</span>
+                  <input id="cfg-tts-style-enabled" type="checkbox" class="switch" />
+                </label>
+                <label class="field">
+                  <span class="field-label">Profil Vokal</span>
+                  <select id="cfg-tts-style-preset">
+                    <option value="akeno_learned">Akeno (Hasil Analisis Python)</option>
+                    <option value="akeno_sultry">Akeno Velvety (Lembut &amp; Menggoda)</option>
+                    <option value="natural">Natural Standar (Tanpa DSP)</option>
+                  </select>
+                </label>
+                <div id="voice-profile-summary" class="status-banner">Memuat profil akustik...</div>
+                <label class="field">
+                  <span class="field-label">Pelajari dari YouTube / File Audio</span>
+                  <div class="row-inline">
+                    <input id="voice-learn-source" class="mono-input" type="text" placeholder="https://youtu.be/... atau path .wav" />
+                    <button id="btn-learn-voice" type="button" class="btn-subtle">Pelajari</button>
+                  </div>
+                </label>
+              </div>
+            </details>
 
-            <div class="section-card">
-              <span class="section-label">Aktivasi Suara (Hands-Free)</span>
-              <label class="toggle-field">
-                <span>Mode Siaga "Hey Akeno"</span>
-                <input id="cfg-wake-enabled" type="checkbox" class="switch" />
-              </label>
-              <label class="field">
-                <span class="field-label">Kata Panggilan (pisahkan koma)</span>
-                <input id="cfg-wake-phrases" type="text" placeholder="akeno, hey akeno, hai akeno, halo akeno" />
-              </label>
-            </div>
+            <details class="adv-drawer">
+              <summary class="adv-summary">
+                <span>Mode Siaga Hands-Free (&ldquo;Hey Akeno&rdquo;)</span>
+                <svg class="adv-chevron" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+              </summary>
+              <div class="adv-body">
+                <label class="toggle-field">
+                  <span>Aktifkan Mode Siaga</span>
+                  <input id="cfg-wake-enabled" type="checkbox" class="switch" />
+                </label>
+                <label class="field">
+                  <span class="field-label">Kata Panggilan (pisahkan koma)</span>
+                  <input id="cfg-wake-phrases" type="text" placeholder="akeno, hey akeno, hai akeno, halo akeno" />
+                </label>
+              </div>
+            </details>
           </section>
 
-          <!-- Tab Apps -->
-          <section id="tab-apps" class="tab-panel">
+          <!-- Tab Piano -->
+          <section id="tab-piano" class="tab-panel">
             <div class="section-card">
-              <span class="section-label">Izin Sistem</span>
-              <label class="toggle-field">
-                <span>Buka aplikasi, website &amp; folder</span>
-                <input id="cfg-allow-apps" type="checkbox" class="switch" />
-              </label>
-              <label class="toggle-field">
-                <span>Kontrol sistem (volume, media &amp; piano Roblox)</span>
-                <input id="cfg-allow-sys" type="checkbox" class="switch" />
-              </label>
-              <label class="toggle-field">
-                <span>Screen-Awareness (lihat layar)</span>
-                <input id="cfg-allow-vision" type="checkbox" class="switch" />
-              </label>
-            </div>
-
-            <div class="section-card">
-              <span class="section-label">Roblox Piano Auto-Player</span>
+              <span class="section-label">Roblox Virtual Piano</span>
               <label class="field">
-                <span class="field-label">Pilih Lagu Bawaan</span>
+                <span class="field-label">Lagu Bawaan</span>
                 <select id="piano-song-select"></select>
               </label>
               <label class="field">
                 <div class="field-row">
-                  <span class="field-label">Kecepatan</span>
+                  <span class="field-label">Kecepatan Main</span>
                   <span id="piano-speed-label" class="value-chip">1.00x</span>
                 </div>
                 <input id="piano-speed" type="range" min="0.5" max="1.8" step="0.05" value="1.0" />
               </label>
-              <label class="field">
-                <span class="field-label">Custom Sheet Virtual Piano (Opsional)</span>
-                <textarea id="piano-custom-sheet" class="piano-sheet" rows="2" placeholder="Opsional: paste Virtual Piano sheet, mis. [tuo] f [ryo] d ..."></textarea>
-              </label>
-              <label class="field">
-                <span class="field-label">Path File MIDI .mid (Opsional)</span>
-                <input id="piano-midi-path" class="mono-input" type="text" placeholder="Opsional: C:\...\lagu.mid" />
-              </label>
               <div class="row-inline">
-                <button id="btn-piano-play" type="button" class="btn-secondary">Mainkan di Roblox</button>
+                <button id="btn-piano-play" type="button" class="btn-secondary btn-play-grow">Mainkan di Roblox</button>
                 <button id="btn-piano-stop" type="button" class="btn-subtle">Stop (F8)</button>
               </div>
-              <div id="piano-status-text" class="hint mono-input" style="font-size:10.5px;">Siap bermain (tekan F8 kapan saja untuk stop).</div>
+              <div id="piano-status-text" class="status-banner">Siap bermain (tekan F8 kapan saja untuk stop).</div>
             </div>
 
-            <div class="row-inline">
-              <input id="app-search" type="text" placeholder="Cari aplikasi terinstal..." />
-              <button id="btn-rescan-apps" type="button" class="btn-subtle">Scan</button>
-            </div>
-            <div id="apps-list" class="apps-list"></div>
+            <details class="adv-drawer">
+              <summary class="adv-summary">
+                <span>Custom Sheet &amp; File MIDI (.mid)</span>
+                <svg class="adv-chevron" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+              </summary>
+              <div class="adv-body">
+                <label class="field">
+                  <span class="field-label">Custom Sheet Virtual Piano</span>
+                  <textarea id="piano-custom-sheet" class="piano-sheet" rows="3" placeholder="Paste notasi Virtual Piano, mis. [tuo] f [ryo] d ..."></textarea>
+                </label>
+                <label class="field">
+                  <span class="field-label">Path File MIDI (.mid)</span>
+                  <input id="piano-midi-path" class="mono-input" type="text" placeholder="C:\...\lagu.mid" />
+                </label>
+              </div>
+            </details>
+            <p class="hint">Pastikan karakter sudah duduk di piano Roblox sebelum hitungan mundur 2,5 detik berakhir. Tekan <strong>F8</strong> kapan saja untuk berhenti.</p>
           </section>
 
-          <!-- Tab View -->
-          <section id="tab-view" class="tab-panel">
+          <!-- Tab Memory -->
+          <section id="tab-memory" class="tab-panel">
             <div class="section-card">
-              <span class="section-label">Jendela Desktop</span>
+              <span class="section-label">Profil &amp; Catatan Baru</span>
+              <label class="field">
+                <span class="field-label">Nama / Panggilan Kamu</span>
+                <div class="row-inline">
+                  <input id="mem-user-name" type="text" placeholder="Contoh: Bima" />
+                  <button id="btn-save-mem-name" type="button" class="btn-subtle">Simpan</button>
+                </div>
+              </label>
+              <div class="card-divider"></div>
+              <label class="field">
+                <span class="field-label">Tambah Fakta / Preferensi</span>
+                <input id="mem-new-fact" type="text" placeholder="Contoh: Suka kopi hitam tanpa gula" />
+                <div class="row-inline">
+                  <select id="mem-new-cat">
+                    <option value="preferensi">Preferensi</option>
+                    <option value="hobi">Hobi</option>
+                    <option value="identitas">Identitas</option>
+                    <option value="aplikasi">Aplikasi</option>
+                    <option value="pekerjaan">Pekerjaan</option>
+                    <option value="catatan" selected>Catatan</option>
+                  </select>
+                  <button id="btn-add-memory" type="button" class="btn-subtle">Ingat</button>
+                </div>
+              </label>
+            </div>
+
+            <div class="section-card">
+              <div class="card-head">
+                <span class="section-label">Memori Tersimpan</span>
+                <button id="btn-clear-memories" type="button" class="btn-danger-text">Hapus semua</button>
+              </div>
+              <div id="memory-list" class="memory-list"></div>
+            </div>
+          </section>
+
+          <!-- Tab System -->
+          <section id="tab-system" class="tab-panel">
+            <div class="section-card">
+              <span class="section-label">Tampilan &amp; Avatar</span>
               <label class="field">
                 <span class="field-label">Mode Avatar</span>
                 <select id="cfg-avatar-mode">
                   <option value="3d_glb">3D Half-Body (Dark Nun Gunslinger GLB)</option>
-                  <option value="3d">3D Rigged (Akeno FBX — 9 Ekspresi Wajah)</option>
+                  <option value="3d">3D Rigged (Akeno FBX — 9 Ekspresi)</option>
                   <option value="2d">2D Sprite (Nano Banana)</option>
                 </select>
               </label>
@@ -441,7 +443,40 @@
                 <input id="cfg-scale" type="range" min="0.75" max="1.25" step="0.05" value="1" />
               </label>
             </div>
-            <p class="hint">Kamu bisa menggeser Akeno langsung dengan menyeret karakternya atau lewat grip di sisi kiri kolom pesan. Area kosong tembus klik otomatis.</p>
+
+            <div class="section-card">
+              <span class="section-label">Izin Akses Laptop</span>
+              <div class="toggle-list">
+                <label class="toggle-field">
+                  <span>Buka aplikasi, website &amp; folder</span>
+                  <input id="cfg-allow-apps" type="checkbox" class="switch" />
+                </label>
+                <label class="toggle-field">
+                  <span>Kontrol volume, media &amp; piano Roblox</span>
+                  <input id="cfg-allow-sys" type="checkbox" class="switch" />
+                </label>
+                <label class="toggle-field">
+                  <span>Screen-Awareness (lihat layar)</span>
+                  <input id="cfg-allow-vision" type="checkbox" class="switch" />
+                </label>
+              </div>
+            </div>
+
+            <details class="adv-drawer">
+              <summary class="adv-summary">
+                <span>Daftar Aplikasi Terinstal</span>
+                <svg class="adv-chevron" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+              </summary>
+              <div class="adv-body">
+                <div class="row-inline">
+                  <input id="app-search" type="text" placeholder="Cari aplikasi terinstal..." />
+                  <button id="btn-rescan-apps" type="button" class="btn-subtle">Scan</button>
+                </div>
+                <div id="apps-list" class="apps-list"></div>
+              </div>
+            </details>
+
+            <p class="hint">Seret karakter atau grip kiri kolom pesan untuk memindahkan posisi Akeno. Area kosong tembus klik otomatis. Tekan <strong>Ctrl+H</strong> untuk Mode Clean.</p>
           </section>
         </div>
 

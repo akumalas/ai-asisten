@@ -305,7 +305,8 @@ async def _maybe_tts(
             speech_lang=speech_lang or "auto",
             personality_mode=str(cfg.get("personality_mode", "onee_san")),
         )
-    except Exception:
+    except Exception as exc:
+        print(f"[TTS_ERROR] {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
         return ""
 
 

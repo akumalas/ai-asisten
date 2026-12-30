@@ -667,22 +667,24 @@ class AkenoVTuber3DEngine {
         if (this.audioCtx.state === "suspended") {
           await this.audioCtx.resume().catch(() => {});
         }
-        const decoded = await this.audioCtx.decodeAudioData(bytes.buffer.slice(0));
-        const source = this.audioCtx.createBufferSource();
-        source.buffer = decoded;
-        this.analyser = this.audioCtx.createAnalyser();
-        this.analyser.fftSize = 256;
-        this.analyserData = new Uint8Array(this.analyser.frequencyBinCount);
-        this.freqData = new Uint8Array(this.analyser.frequencyBinCount);
-        source.connect(this.analyser);
-        this.analyser.connect(this.audioCtx.destination);
-        this.currentSource = source;
-        this.isSpeaking = true;
-        source.onended = () => {
-          if (this.currentSource === source) finish();
-        };
-        source.start(0);
-        return;
+        if (this.audioCtx.state === "running") {
+          const decoded = await this.audioCtx.decodeAudioData(bytes.buffer.slice(0));
+          const source = this.audioCtx.createBufferSource();
+          source.buffer = decoded;
+          this.analyser = this.audioCtx.createAnalyser();
+          this.analyser.fftSize = 256;
+          this.analyserData = new Uint8Array(this.analyser.frequencyBinCount);
+          this.freqData = new Uint8Array(this.analyser.frequencyBinCount);
+          source.connect(this.analyser);
+          this.analyser.connect(this.audioCtx.destination);
+          this.currentSource = source;
+          this.isSpeaking = true;
+          source.onended = () => {
+            if (this.currentSource === source) finish();
+          };
+          source.start(0);
+          return;
+        }
       }
     } catch (err) {
       console.warn("[VTuber3D] WebAudio decode failed, fallback Blob:", err);
@@ -693,6 +695,7 @@ class AkenoVTuber3DEngine {
       const url = URL.createObjectURL(blob);
       this.currentBlobUrl = url;
       const audio = new Audio(url);
+      audio.volume = 1.0;
       this.currentAudio = audio;
       this.isSpeaking = true;
       audio.addEventListener("ended", finish, { once: true });

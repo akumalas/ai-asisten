@@ -242,10 +242,17 @@ _TSUNDERE_HUFF_RE = re.compile(
 )
 
 
+_SPEAKABLE_RE = re.compile(r"[A-Za-z0-9\u3040-\u30ff\u4e00-\u9fff]")
+
+
+def _has_speakable_chars(text: str) -> bool:
+    return bool(_SPEAKABLE_RE.search(text or ""))
+
+
 def _split_expressive_clauses(text: str) -> List[str]:
-    """Split text into natural spoken clauses keeping punctuation so each gets tailored intonation."""
-    t = (text or "").strip()
-    if not t:
+    """Split text into natural spoken clauses keeping punctuation, dropping punctuation-only fragments."""
+    t = re.sub(r"^[\s,\.…~]+", "", (text or "").strip())
+    if not t or not _has_speakable_chars(t):
         return []
 
     # Separate leading playful openers or tsundere huffs like "Ara ara, ..." / "Hmph!" / "ふんっ、"
@@ -257,28 +264,27 @@ def _split_expressive_clauses(text: str) -> List[str]:
     )
     if lead:
         op = lead.group(1).strip()
-        rest = lead.group(2).strip()
-        if op and rest:
+        rest = re.sub(r"^[\s,\.…~]+", "", lead.group(2).strip())
+        if _has_speakable_chars(op) and _has_speakable_chars(rest):
             clauses.append(op)
             t = rest
 
     # Split on sentence-ending punctuation & ellipses (Latin + Japanese)
     parts = re.split(r"(?<=[?!？！。])\s+|(?<=\.{3})\s+", t)
     for p in parts:
-        p = p.strip()
-        if not p:
+        p = re.sub(r"^[\s,\.…~]+", "", p.strip())
+        if not p or not _has_speakable_chars(p):
             continue
         # Further split Japanese sentences with no spaces after 。？！
         sub_parts = re.split(r"(?<=[。？！])(?=\S)", p)
         for sp in sub_parts:
-            sp = sp.strip()
-            if sp:
+            sp = re.sub(r"^[\s,\.…~]+", "", sp.strip())
+            if sp and _has_speakable_chars(sp):
                 clauses.append(sp)
 
-    # Cap clause count to keep latency snappy on long replies
-    if len(clauses) > 6:
-        merged = clauses[:5] + [" ".join(clauses[5:])]
-        clauses = merged
+    # Cap to max 3 clauses so Edge-TTS never throttles concurrent WebSockets
+    if len(clauses) > 3:
+        clauses = clauses[:2] + [" ".join(clauses[2:])]
     return clauses or [t]
 
 
@@ -432,17 +438,26 @@ def _stitch_mp3_clauses_to_mp3(segments: List[Tuple[bytes, int]]) -> bytes:
 
 
 async def _synth_edge_chunk(text: str, voice: str, rate: str, pitch: str) -> bytes:
-    communicate = edge_tts.Communicate(
-        text=text,
-        voice=voice,
-        rate=rate,
-        pitch=pitch,
-    )
-    chunks = bytearray()
-    async for chunk in communicate.stream():
-        if chunk.get("type") == "audio" and chunk.get("data"):
-            chunks.extend(chunk["data"])
-    return bytes(chunks)
+    if not _has_speakable_chars(text):
+        return b""
+    for attempt in range(2):
+        try:
+            communicate = edge_tts.Communicate(
+                text=text,
+                voice=voice,
+                rate=rate,
+                pitch=pitch,
+            )
+            chunks = bytearray()
+            async for chunk in communicate.stream():
+                if chunk.get("type") == "audio" and chunk.get("data"):
+                    chunks.extend(chunk["data"])
+            if chunks:
+                return bytes(chunks)
+        except Exception:
+            if attempt == 0:
+                await asyncio.sleep(0.3)
+    return b""
 
 
 async def synthesize_speech(
@@ -488,8 +503,9 @@ async def synthesize_speech(
             cr, cp, pause_ms = _clause_prosody(cl, idx, len(clauses), emotion, eff_lang, base_r, base_p, rvc_mode=True, personality_mode=personality_mode)
             tasks.append(_synth_edge_chunk(cl, selected_voice, cr, cp))
             pauses.append(pause_ms)
-        mp3_parts = await asyncio.gather(*tasks)
-        raw_mp3 = await asyncio.to_thread(_stitch_mp3_clauses_to_mp3, list(zip(mp3_parts, pauses)))
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+        valid_pairs = [(res, p) for res, p in zip(results, pauses) if isinstance(res, (bytes, bytearray)) and res]
+        raw_mp3 = await asyncio.to_thread(_stitch_mp3_clauses_to_mp3, valid_pairs) if valid_pairs else b""
     else:
         comm_rate, comm_pitch, cal = resolve_voice_params(
             base_rate=rate,
@@ -507,11 +523,19 @@ async def synthesize_speech(
                 cr, cp, pause_ms = _clause_prosody(cl, idx, len(clauses), "neutral", eff_lang, base_r, base_p, rvc_mode=False, personality_mode=personality_mode)
                 tasks.append(_synth_edge_chunk(cl, selected_voice, cr, cp))
                 pauses.append(pause_ms)
-            mp3_parts = await asyncio.gather(*tasks)
-            raw_mp3 = await asyncio.to_thread(_stitch_mp3_clauses_to_mp3, list(zip(mp3_parts, pauses)))
+            results = await asyncio.gather(*tasks, return_exceptions=True)
+            valid_pairs = [(res, p) for res, p in zip(results, pauses) if isinstance(res, (bytes, bytearray)) and res]
+            raw_mp3 = await asyncio.to_thread(_stitch_mp3_clauses_to_mp3, valid_pairs) if valid_pairs else b""
         else:
             raw_mp3 = await _synth_edge_chunk(cleaned, selected_voice, comm_rate, comm_pitch)
 
+    # Bulletproof fallback: if clause batch yielded empty bytes, retry full cleaned line once
+    if not raw_mp3:
+        raw_mp3 = await _synth_edge_chunk(cleaned, selected_voice, "+0%", "+0Hz")
+    if not raw_mp3:
+        fb_voice = "ja-JP-NanamiNeural" if eff_lang == "ja" else ("en-US-AriaNeural" if eff_lang == "en" else "id-ID-GadisNeural")
+        if fb_voice != selected_voice:
+            raw_mp3 = await _synth_edge_chunk(cleaned, fb_voice, "+0%", "+0Hz")
     if not raw_mp3:
         return ""
 
